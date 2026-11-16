@@ -1,0 +1,66 @@
+namespace BusRoute.Core.Model;
+
+/// <summary>
+/// 一条单方向的公交线路。上行和下行算作两条线路。
+/// </summary>
+public class Line
+{
+    /// <summary>
+    /// 创建一条线路，并检查数据是否合法。
+    /// </summary>
+    /// <param name="id">线路编号。</param>
+    /// <param name="name">线路名。</param>
+    /// <param name="firstBus">首班车时间，格式为“时:分”。</param>
+    /// <param name="lastBus">末班车时间，格式为“时:分”。</param>
+    /// <param name="stopIds">依次经过的站点编号，至少两站。</param>
+    /// <param name="minutesToNext">相邻两站之间的预估分钟数，长度比站点数少一。</param>
+    /// <exception cref="ArgumentException">站点不足两个、时间个数不对或时间不是正数时抛出。</exception>
+    public Line(int id, string name, string firstBus, string lastBus, int[] stopIds, int[] minutesToNext)
+    {
+        // 一条线路至少要有起点和终点两站。
+        if (stopIds.Length < 2)
+        {
+            throw new ArgumentException("线路至少要有两个站点。", nameof(stopIds));
+        }
+
+        // n 个站之间有 n-1 段，每段一个时间。
+        if (minutesToNext.Length != stopIds.Length - 1)
+        {
+            throw new ArgumentException("站间时间的个数必须比站点数少一。", nameof(minutesToNext));
+        }
+
+        // 站间时间必须是正数，否则最短路算法的前提不成立。
+        for (int i = 0; i < minutesToNext.Length; i++)
+        {
+            if (minutesToNext[i] <= 0)
+            {
+                throw new ArgumentException("站间时间必须大于 0。", nameof(minutesToNext));
+            }
+        }
+
+        Id = id;
+        Name = name;
+        FirstBus = firstBus;
+        LastBus = lastBus;
+        StopIds = stopIds;
+        MinutesToNext = minutesToNext;
+    }
+
+    /// <summary>线路编号，在所有线路中唯一。</summary>
+    public int Id { get; }
+
+    /// <summary>线路名，例如“D1”。</summary>
+    public string Name { get; }
+
+    /// <summary>首班车时间，例如“06:00”。</summary>
+    public string FirstBus { get; }
+
+    /// <summary>末班车时间，例如“22:30”。</summary>
+    public string LastBus { get; }
+
+    /// <summary>依次经过的站点编号，下标 0 是起点站。</summary>
+    public int[] StopIds { get; }
+
+    /// <summary>站间预估时间：MinutesToNext[i] 是第 i 站到第 i+1 站的分钟数。</summary>
+    public int[] MinutesToNext { get; }
+}
