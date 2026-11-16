@@ -21,16 +21,20 @@ public static class SampleData
     public const string UserPassword = "user123";
 
     /// <summary>
-    /// 数据库是空的就写入示例数据：没有用户时创建默认账号，没有线路时创建示例线路。
+    /// 数据库是刚创建的（还没有任何用户）就写入默认账号和示例线路，否则什么也不做。
     /// </summary>
     /// <param name="database">已打开的数据库。</param>
     public static void SeedIfEmpty(TransitDatabase database)
     {
-        if (database.GetUsers().Count == 0)
+        // 一个用户都没有，说明数据库是刚创建的。只在这时写入示例数据：
+        // 管理员之后清空线路或导入真实数据，下次启动不会又把示例线路加回来。
+        if (database.GetUsers().Count > 0)
         {
-            database.AddUser(AdminName, AdminPassword, UserRole.Admin);
-            database.AddUser(UserName, UserPassword, UserRole.User);
+            return;
         }
+
+        database.AddUser(AdminName, AdminPassword, UserRole.Admin);
+        database.AddUser(UserName, UserPassword, UserRole.User);
 
         if (database.GetLines().Count == 0 && database.GetStops().Count == 0)
         {

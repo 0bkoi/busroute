@@ -81,8 +81,14 @@ internal static class Program
             return QueryMenu.ShowLines(service, args[1]) ? 0 : 1;
         }
 
-        if (args[0] == "import" && args.Length == 2)
+        if (args[0] == "import" && (args.Length == 2 || (args.Length == 3 && args[2] == "--clear")))
         {
+            // 带 --clear 时先清空现有的线路和站点，避免示例线路和真实数据混在一起。
+            if (args.Length == 3)
+            {
+                service.Database.ClearTransitData();
+            }
+
             return AdminMenu.ImportFile(service, args[1]) ? 0 : 1;
         }
 
@@ -95,7 +101,7 @@ internal static class Program
         AnsiConsole.MarkupLine("  busroute                    进入交互菜单");
         AnsiConsole.MarkupLine("  busroute query 起点 终点    查询乘车方案");
         AnsiConsole.MarkupLine("  busroute line 线路名        查询线路经过的站点");
-        AnsiConsole.MarkupLine("  busroute import 文件        从 JSON 文件批量导入线路");
+        AnsiConsole.MarkupLine("  busroute import 文件 [[--clear]]  从 JSON 文件批量导入线路，--clear 表示先清空");
         AnsiConsole.MarkupLine("  busroute export 文件        把全部线路导出到 JSON 文件");
         return 1;
     }

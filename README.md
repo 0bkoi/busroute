@@ -34,14 +34,20 @@ dotnet format                            # 按 .editorconfig 整理格式
 
 ## 数据
 
-`data/nanjing-bus.json` 是南京市公交线路数据，由 `data/nanjing-bus.overpassql` 这条查询从 Overpass API 导出。
-管理员登录后在“数据管理 → 从文件批量导入”里导入，或者运行：
+程序第一次运行时会写入几条示例线路。真实数据有两份，管理员登录后在“数据管理 → 从文件批量导入”里导入，
+或者运行（`--clear` 表示先清空现有线路，避免示例线路和真实数据混在一起）：
 
 ```sh
-dotnet run --project src/BusRoute.Cli -- import data/nanjing-bus.json
+dotnet run --project src/BusRoute.Cli -- import data/nanjing-amap.json --clear
 ```
 
-OpenStreetMap 由志愿者绘制，只覆盖了南京的部分线路；它没有站间时间，导入时按两站距离估算。
+| 文件 | 来源 | 说明 |
+| --- | --- | --- |
+| `data/nanjing-amap.json` | 高德开放平台公交线路查询 | 由 `tools/fetch_amap.py` 下载并整理成本系统的线路文件格式；含真实的首末班时间和站间路程 |
+| `data/nanjing-bus.json` | OpenStreetMap | 由 `data/nanjing-bus.overpassql` 从 Overpass API 导出；只覆盖部分线路 |
+
+两份数据都没有站间乘车时间，导入时按站间路程除以平均车速（18 公里/小时）估算。
+高德的数据仅用于本课程作业，不对外发布。
 
 ## 数据来源
 

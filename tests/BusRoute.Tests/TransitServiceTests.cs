@@ -44,6 +44,11 @@ public sealed class TransitServiceTests : IDisposable
         SampleData.SeedIfEmpty(_db);
         Assert.Equal(lineCount, _db.GetLines().Count);
         Assert.Equal(2, _db.GetUsers().Count);
+
+        // 管理员清空线路后再启动，示例线路不应该又被加回来。
+        _db.ClearTransitData();
+        SampleData.SeedIfEmpty(_db);
+        Assert.Empty(_db.GetLines());
     }
 
     [Fact]
