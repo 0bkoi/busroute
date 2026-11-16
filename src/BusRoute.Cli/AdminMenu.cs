@@ -23,9 +23,10 @@ internal static class AdminMenu
         while (true)
         {
             Ui.Title("管理员：" + user.Name);
+            Ui.StatusPanel(service);
             string choice = Ui.Menu(
                 "请选择功能",
-                new string[] { "路线查询", "车次查询", "查看全部线路", "线路管理", "站点管理", "用户管理", "数据管理", "退出登录" });
+                new string[] { "路线查询", "车次查询", "站点查询", "查看全部线路", "线路管理", "站点管理", "用户管理", "数据管理", "退出登录" });
 
             if (choice == "退出登录")
             {
@@ -67,8 +68,14 @@ internal static class AdminMenu
     {
         try
         {
-            ImportResult result = DataImporter.Import(service.Database, path);
-            service.Reload();
+            // 导入几百上千条线路要一两秒，期间显示一个转动的提示，让用户知道程序没有卡住。
+            ImportResult? imported = null;
+            AnsiConsole.Status().Start("正在导入 " + Markup.Escape(Path.GetFileName(path)) + " ……", context =>
+            {
+                imported = DataImporter.Import(service.Database, path);
+                service.Reload();
+            });
+            ImportResult result = imported!;
 
             Ui.Success("导入完成：新增线路 " + result.LinesAdded + " 条，新增站点 " + result.StopsAdded + " 个。");
             AnsiConsole.MarkupLine(
@@ -143,8 +150,7 @@ internal static class AdminMenu
         while (true)
         {
             Ui.Title("数据管理");
-            AnsiConsole.MarkupLine(
-                "当前共有线路 " + service.Lines.Length + " 条，站点 " + service.Stops.Length + " 个。");
+            Ui.StatusPanel(service);
             string choice = Ui.Menu("请选择操作", new string[] { "从文件批量导入", "导出到文件", "清空全部线路和站点", "返回" });
             if (choice == "返回")
             {
@@ -214,7 +220,7 @@ internal static class AdminMenu
                 }
                 else
                 {
-                    QueryMenu.ShowLines(service, "");
+                    QueryMenu.ShowLineSummary(service);
                 }
             }
             catch (InvalidOperationException ex)

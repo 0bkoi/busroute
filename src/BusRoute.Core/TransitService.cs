@@ -162,22 +162,28 @@ public class TransitService
     }
 
     /// <summary>
-    /// 按关键字查找线路：线路名里包含关键字的都算。车次查询用它。
+    /// 按关键字查找线路：线路名里包含关键字的都算，以关键字开头的排在前面。车次查询用它。
     /// </summary>
     /// <param name="keyword">关键字，例如“D1”。</param>
     /// <returns>匹配的线路列表。</returns>
     public List<Line> FindLines(string keyword)
     {
-        List<Line> result = new List<Line>();
+        List<Line> prefix = new List<Line>();
+        List<Line> contains = new List<Line>();
         for (int i = 0; i < _lines.Length; i++)
         {
-            if (_lines[i].Name.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            if (_lines[i].Name.StartsWith(keyword, StringComparison.OrdinalIgnoreCase))
             {
-                result.Add(_lines[i]);
+                prefix.Add(_lines[i]);
+            }
+            else if (_lines[i].Name.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            {
+                contains.Add(_lines[i]);
             }
         }
 
-        return result;
+        prefix.AddRange(contains);
+        return prefix;
     }
 
     /// <summary>

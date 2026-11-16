@@ -25,6 +25,22 @@ internal static class Ui
     }
 
     /// <summary>
+    /// 在标题下面显示一个状态栏：当前数据库里有多少线路和站点。
+    /// </summary>
+    /// <param name="service">公交服务。</param>
+    public static void StatusPanel(TransitService service)
+    {
+        Panel panel = new Panel(
+            "线路 [bold cyan]" + service.Lines.Length + "[/] 条    " +
+            "站点 [bold cyan]" + service.Stops.Length + "[/] 个    " +
+            "[grey]同站换乘按等车 " + BusRoute.Core.Routing.StoredTravelTime.DefaultWaitMinutes + " 分钟计算[/]");
+        panel.Border = BoxBorder.Rounded;
+        panel.Expand = true;
+        AnsiConsole.Write(panel);
+        AnsiConsole.WriteLine();
+    }
+
+    /// <summary>
     /// 显示一个用上下键选择的菜单。
     /// </summary>
     /// <param name="title">菜单上方的提示。</param>
@@ -237,6 +253,42 @@ internal static class Ui
     private static void ShowPicked(string label, Stop stop)
     {
         AnsiConsole.MarkupLine("  [green]✓[/] " + label + "：[bold green]" + Markup.Escape(stop.Name) + "[/]");
+    }
+
+    /// <summary>
+    /// 让用户选一条线路：先输入关键字，匹配到多条时再从列表里选。
+    /// </summary>
+    /// <param name="service">公交服务。</param>
+    /// <returns>选中的线路；没有匹配的线路时返回 null。</returns>
+    public static Line? PickLineByKeyword(TransitService service)
+    {
+        string keyword = AskText("线路名（输入名字或其中几个字，如 D1）：");
+        List<Line> matches = service.FindLines(keyword);
+
+        if (matches.Count == 0)
+        {
+            Error("没有找到名字里包含“" + keyword + "”的线路。");
+            return null;
+        }
+
+        if (matches.Count == 1)
+        {
+            return matches[0];
+        }
+
+        string title = "找到 " + matches.Count + " 条线路，请选择";
+        if (matches.Count > MaxChoices)
+        {
+            title += "（只列出前 " + MaxChoices + " 条，没有想要的请多输入几个字）";
+            matches = matches.GetRange(0, MaxChoices);
+        }
+
+        SelectionPrompt<Line> prompt = new SelectionPrompt<Line>();
+        prompt.Title = title;
+        prompt.PageSize = 15;
+        prompt.Converter = LineToText;
+        prompt.AddChoices(matches);
+        return AnsiConsole.Prompt(prompt);
     }
 
     /// <summary>
