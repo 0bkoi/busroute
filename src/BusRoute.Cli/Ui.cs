@@ -207,6 +207,7 @@ internal static class Ui
         // 完全同名的排在第一个，直接回车就是它，同时也能看到名字相近的其他站。
         if (matches.Count == 1)
         {
+            ShowPicked(label, matches[0]);
             return matches[0];
         }
 
@@ -223,7 +224,19 @@ internal static class Ui
         prompt.PageSize = 15;
         prompt.Converter = StopToText;
         prompt.AddChoices(matches);
-        return AnsiConsole.Prompt(prompt);
+        Stop picked = AnsiConsole.Prompt(prompt);
+        ShowPicked(label, picked);
+        return picked;
+    }
+
+    /// <summary>
+    /// 显示最终选定的站点。输入的可能只是站名里的几个字，这里把完整站名告诉用户。
+    /// </summary>
+    /// <param name="label">提示文字，例如“起点站”。</param>
+    /// <param name="stop">选定的站点。</param>
+    private static void ShowPicked(string label, Stop stop)
+    {
+        AnsiConsole.MarkupLine("  [green]✓[/] " + label + "：[bold green]" + Markup.Escape(stop.Name) + "[/]");
     }
 
     /// <summary>
