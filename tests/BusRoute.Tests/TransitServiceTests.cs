@@ -1,0 +1,113 @@
+using BusRoute.Core;
+using BusRoute.Core.Data;
+using BusRoute.Core.Model;
+using BusRoute.Core.Routing;
+
+namespace BusRoute.Tests;
+
+/// <summary>
+/// 用示例数据对整个 Core 做端到端测试：数据库、建图、选路、整理方案一起跑。
+/// </summary>
+public sealed class TransitServiceTests : IDisposable
+{
+    private readonly string _path;
+    private readonly TransitDatabase _db;
+    private readonly TransitService _service;
+
+    public TransitServiceTests()
+    {
+        _path = Path.Combine(Path.GetTempPath(), "busroute-test-" + Guid.NewGuid().ToString("N") + ".db");
+        _db = new TransitDatabase(_path);
+        SampleData.SeedIfEmpty(_db);
+        _service = new TransitService(_db, new FixedTransferWait(5));
+    }
+
+    public void Dispose()
+    {
+        _db.Dispose();
+        File.Delete(_path);
+    }
+
+    private int Id(string stopName)
+    {
+        return _db.FindStopByName(stopName)!.Id;
+    }
+
+    [Fact]
+    public void SeedCreatesAccountsAndLinesOnlyOnce()
+    {
+        int lineCount = _service.Lines.Length;
+        Assert.Equal(8, lineCount);
+        Assert.NotNull(_db.CheckLogin(SampleData.AdminName, SampleData.AdminPassword));
+
+        // 再调用一次不应重复写入。
+        SampleData.SeedIfEmpty(_db);
+        Assert.Equal(lineCount, _db.GetLines().Count);
+        Assert.Equal(2, _db.GetUsers().Count);
+    }
+
+    [Fact]
+    public void DirectTripNeedsNoTransfer()
+    {
+        Itinerary? plan = _service.Plan(Id("南邮仙林校区"), Id("新街口"), Strategy.ShortestTime);
+
+        Assert.NotNull(plan);
+        Assert.Equal(0, plan.TransferCount);
+        Assert.Equal("D1上行", plan.Segments[0].Line.Name);
+        Assert.Equal(34, plan.TotalMinutes);
+        Assert.Single(_service.FindDirectLines(Id("南邮仙林校区"), Id("新街口")));
+    }
+
+    [Fact]
+    public void TripWithoutDirectLineGetsTransferPlan()
+    {
+        int from = Id("南邮仙林校区");
+        int to = Id("南京南站");
+
+        Assert.Empty(_service.FindDirectLines(from, to));
+
+        Itinerary? plan = _service.Plan(from, to, Strategy.ShortestTime);
+        Assert.NotNull(plan);
+        Assert.Equal(1, plan.TransferCount);
+
+        // D1 坐到大行宫（32 分钟），等 5 分钟，换 D3 到南京南站（14 分钟）。
+        Assert.Equal("大行宫", _service.GetStopName(plan.Segments[1].StopIds[0]));
+        Assert.Equal(51, plan.TotalMinutes);
+    }
+
+    [Fact]
+    public void StrategiesCanDisagree()
+    {
+        int from = Id("南邮仙林校区");
+        int to = Id("鼓楼");
+
+        // 站数最少：仙林中心换 D4，4 站；时间最短的方案站数更多。
+        Itinerary fewestStops = _service.Plan(from, to, Strategy.FewestStops)!;
+        Itinerary shortest = _service.Plan(from, to, Strategy.ShortestTime)!;
+
+        Assert.Equal(4, fewestStops.StopCount);
+        Assert.True(shortest.TotalMinutes <= fewestStops.TotalMinutes);
+        Assert.True(shortest.StopCount >= fewestStops.StopCount);
+    }
+
+    [Fact]
+    public void ReloadPicksUpDatabaseChanges()
+    {
+        Line line = _db.FindLineByName("D4上行")!;
+        _db.DeleteLine(line.Id);
+        Assert.Equal(8, _service.Lines.Length);
+
+        _service.Reload();
+        Assert.Equal(7, _service.Lines.Length);
+    }
+
+    [Fact]
+    public void KeywordSearchFindsStopsAndLines()
+    {
+        Assert.Equal(2, _service.FindLines("D1").Count);
+        Assert.Equal("南京站", _service.FindStops("南京站")[0].Name);
+        Assert.Equal(2, _service.FindStops("南京").Count);
+        Assert.Empty(_service.FindStops("不存在的站"));
+        Assert.StartsWith("未知站点", _service.GetStopName(99999));
+    }
+}
