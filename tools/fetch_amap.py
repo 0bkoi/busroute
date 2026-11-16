@@ -43,13 +43,15 @@ def keywords():
     """生成要查询的线路名，按优先级排序，配额不够时先拿到最有用的。
 
     1路到199路是主城区线路；300 多路在栖霞、仙林；200 多路是主城的微循环线；
-    D 开头是大站快车，Y 开头是夜间线，G 开头是观光线；其余编号主要在江北和江宁。
+    D 开头是大站快车，Y 开头是夜间线，G 开头是观光线；500 多路在江北，700 多路在江宁。
     """
     words = [f"{n}路" for n in range(1, 200)]
     words += [f"{n}路" for n in range(300, 400)]
     words += [f"{n}路" for n in range(200, 300)]
-    for prefix, last in (("D", 70), ("Y", 40), ("G", 20)):
+    for prefix, last in (("D", 70), ("Y", 42), ("G", 20)):
         words += [f"{prefix}{n}路" for n in range(1, last + 1)]
+    words += [f"{n}路" for n in range(500, 600)]
+    words += [f"{n}路" for n in range(700, 800)]
 
     # OpenStreetMap 数据里出现过的线路编号确定存在，排在盲目枚举之前。
     osm_file = ROOT / "data" / "nanjing-bus.json"
