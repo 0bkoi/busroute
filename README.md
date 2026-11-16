@@ -32,6 +32,17 @@ dotnet format                            # 按 .editorconfig 整理格式
 - Core 里的算法用显式循环和数组实现，不用 LINQ 链式调用。
 - 推送后 GitHub Actions 会在 Windows / macOS / Linux 上检查格式、编译并运行测试。
 
+## 数据
+
+`data/nanjing-bus.json` 是南京市公交线路数据，由 `data/nanjing-bus.overpassql` 这条查询从 Overpass API 导出。
+管理员登录后在“数据管理 → 从文件批量导入”里导入，或者运行：
+
+```sh
+dotnet run --project src/BusRoute.Cli -- import data/nanjing-bus.json
+```
+
+OpenStreetMap 由志愿者绘制，只覆盖了南京的部分线路；它没有站间时间，导入时按两站距离估算。
+
 ## 数据来源
 
 公交线路和站点数据来自 OpenStreetMap，© OpenStreetMap contributors，

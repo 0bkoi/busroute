@@ -1,4 +1,7 @@
+using System.Text.Json;
+
 using BusRoute.Core;
+using BusRoute.Core.Data;
 using BusRoute.Core.Model;
 
 using Spectre.Console;
@@ -22,7 +25,7 @@ internal static class AdminMenu
             Ui.Title("管理员：" + user.Name);
             string choice = Ui.Menu(
                 "请选择功能",
-                new string[] { "路线查询", "车次查询", "查看全部线路", "线路管理", "站点管理", "用户管理", "退出登录" });
+                new string[] { "路线查询", "车次查询", "查看全部线路", "线路管理", "站点管理", "用户管理", "数据管理", "退出登录" });
 
             if (choice == "退出登录")
             {
@@ -41,10 +44,90 @@ internal static class AdminMenu
             {
                 ManageUsers(service, user);
             }
+            else if (choice == "数据管理")
+            {
+                ManageData(service);
+            }
             else
             {
                 QueryMenu.RunQueryChoice(service, choice);
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- 数据
+
+    /// <summary>
+    /// 从文件导入公交数据，并显示导入统计。命令行的 import 命令和管理员菜单都调用它。
+    /// </summary>
+    /// <param name="service">公交服务。</param>
+    /// <param name="path">Overpass 导出的 JSON 文件路径。</param>
+    /// <returns>导入成功返回 true；文件不存在或格式不对返回 false。</returns>
+    public static bool ImportFile(TransitService service, string path)
+    {
+        try
+        {
+            ImportResult result = OsmImporter.Import(service.Database, path);
+            service.Reload();
+
+            Ui.Success("导入完成：新增线路 " + result.LinesAdded + " 条，新增站点 " + result.StopsAdded + " 个。");
+            AnsiConsole.MarkupLine(
+                "[grey]已存在而跳过 " + result.LinesAlreadyExist + " 条，站点不足两个而无法使用 " +
+                result.LinesUnusable + " 条。[/]");
+            AnsiConsole.MarkupLine("[grey]数据来源：© OpenStreetMap contributors，ODbL 许可。[/]");
+            return true;
+        }
+        catch (IOException ex)
+        {
+            Ui.Error("读取文件失败：" + ex.Message);
+        }
+        catch (JsonException)
+        {
+            Ui.Error("文件不是合法的 JSON。");
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 数据管理菜单：批量导入和清空。
+    /// </summary>
+    /// <param name="service">公交服务。</param>
+    private static void ManageData(TransitService service)
+    {
+        while (true)
+        {
+            Ui.Title("数据管理");
+            AnsiConsole.MarkupLine(
+                "当前共有线路 " + service.Lines.Length + " 条，站点 " + service.Stops.Length + " 个。");
+            string choice = Ui.Menu("请选择操作", new string[] { "从文件批量导入", "清空全部线路和站点", "返回" });
+            if (choice == "返回")
+            {
+                return;
+            }
+
+            if (choice == "从文件批量导入")
+            {
+                // 默认读程序旁边自带的南京公交数据。
+                string defaultPath = Path.Combine(AppContext.BaseDirectory, "data", "nanjing-bus.json");
+                string path = Ui.AskText("JSON 文件路径：", defaultPath);
+
+                // 示例线路是编的，和真实数据混在一起会算出不存在的换乘，所以建议先清空。
+                if (service.Lines.Length > 0 && AnsiConsole.Confirm("导入前先清空现有的线路和站点吗？", true))
+                {
+                    service.Database.ClearTransitData();
+                }
+
+                ImportFile(service, path);
+            }
+            else if (AnsiConsole.Confirm("确定清空全部线路和站点吗？此操作不能撤销。", false))
+            {
+                service.Database.ClearTransitData();
+                service.Reload();
+                Ui.Success("已清空。");
+            }
+
+            Ui.Pause();
         }
     }
 

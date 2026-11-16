@@ -12,7 +12,8 @@ namespace BusRoute.Cli;
 /// <summary>
 /// 命令行版的入口。
 /// 不带参数运行时进入交互菜单；带参数时直接查询并退出：
-/// <c>busroute query 起点 终点</c> 查路线，<c>busroute line 线路名</c> 查车次。
+/// <c>busroute query 起点 终点</c> 查路线，<c>busroute line 线路名</c> 查车次，
+/// <c>busroute import 文件</c> 导入数据。
 /// </summary>
 internal static class Program
 {
@@ -80,10 +81,16 @@ internal static class Program
             return QueryMenu.ShowLines(service, args[1]) ? 0 : 1;
         }
 
+        if (args[0] == "import" && args.Length == 2)
+        {
+            return AdminMenu.ImportFile(service, args[1]) ? 0 : 1;
+        }
+
         AnsiConsole.MarkupLine("用法：");
         AnsiConsole.MarkupLine("  busroute                    进入交互菜单");
         AnsiConsole.MarkupLine("  busroute query 起点 终点    查询乘车方案");
         AnsiConsole.MarkupLine("  busroute line 线路名        查询线路经过的站点");
+        AnsiConsole.MarkupLine("  busroute import 文件        导入 OpenStreetMap 导出的 JSON 文件");
         return 1;
     }
 

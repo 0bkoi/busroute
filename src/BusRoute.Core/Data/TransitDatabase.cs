@@ -17,6 +17,9 @@ public sealed class TransitDatabase : IDisposable
     /// <summary>到数据库文件的连接，对象存在期间一直打开。</summary>
     private readonly SqliteConnection _connection;
 
+    /// <summary>批量操作用的事务；不在批量操作中时为 null。</summary>
+    private SqliteTransaction? _batch;
+
     /// <summary>
     /// 打开数据库文件；文件不存在时自动创建，并建好所有的表。
     /// </summary>
@@ -42,7 +45,41 @@ public sealed class TransitDatabase : IDisposable
     /// </summary>
     public void Dispose()
     {
+        _batch?.Dispose();
         _connection.Dispose();
+    }
+
+    /// <summary>
+    /// 开始批量操作：之后的所有写入先攒着，等 <see cref="CommitBatch"/> 时一次写进文件。
+    /// 导入几百条线路时，这样比每条线路单独写一次文件快很多。
+    /// </summary>
+    public void BeginBatch()
+    {
+        _batch = _connection.BeginTransaction();
+    }
+
+    /// <summary>
+    /// 结束批量操作，把攒着的写入一次写进文件。
+    /// </summary>
+    public void CommitBatch()
+    {
+        if (_batch != null)
+        {
+            _batch.Commit();
+            _batch.Dispose();
+            _batch = null;
+        }
+    }
+
+    /// <summary>
+    /// 清空全部线路和站点（用户账号保留）。
+    /// </summary>
+    public void ClearTransitData()
+    {
+        // 先删引用别人的表，再删被引用的表。
+        Execute("DELETE FROM line_stops");
+        Execute("DELETE FROM lines");
+        Execute("DELETE FROM stops");
     }
 
     // ---------------------------------------------------------------- 站点
@@ -170,7 +207,8 @@ public sealed class TransitDatabase : IDisposable
         Line checkedLine = new Line(0, name, firstBus, lastBus, stopIds, minutesToNext);
 
         // 事务：线路和它的站点序列要么都写进去，要么都不写。
-        using SqliteTransaction transaction = _connection.BeginTransaction();
+        // 如果已经在批量操作里，就用批量操作的事务，不再另开。
+        using SqliteTransaction? transaction = _batch == null ? _connection.BeginTransaction() : null;
 
         using SqliteCommand command = CreateCommand(
             "INSERT INTO lines (name, first_bus, last_bus) VALUES ($name, $first, $last)");
@@ -181,7 +219,7 @@ public sealed class TransitDatabase : IDisposable
         int lineId = GetLastInsertId();
 
         InsertLineStops(lineId, checkedLine.StopIds, checkedLine.MinutesToNext);
-        transaction.Commit();
+        transaction?.Commit();
         return lineId;
     }
 
@@ -254,7 +292,7 @@ public sealed class TransitDatabase : IDisposable
     /// <returns>找到并修改了返回 true；编号不存在返回 false。</returns>
     public bool UpdateLine(Line line)
     {
-        using SqliteTransaction transaction = _connection.BeginTransaction();
+        using SqliteTransaction? transaction = _batch == null ? _connection.BeginTransaction() : null;
 
         using SqliteCommand command = CreateCommand(
             "UPDATE lines SET name = $name, first_bus = $first, last_bus = $last WHERE id = $id");
@@ -273,7 +311,7 @@ public sealed class TransitDatabase : IDisposable
         deleteStops.ExecuteNonQuery();
 
         InsertLineStops(line.Id, line.StopIds, line.MinutesToNext);
-        transaction.Commit();
+        transaction?.Commit();
         return true;
     }
 
