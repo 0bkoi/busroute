@@ -11,6 +11,7 @@
   <ItemGroup>
     <!-- 把南京公交数据文件复制到程序旁边的 data 目录，管理员导入时默认读它。 -->
     <Content Include="..\..\data\nanjing-bus.json" Link="data\nanjing-bus.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\data\nanjing-amap.json" Link="data\nanjing-amap.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\data\nanjing-amap.json')" />
   </ItemGroup>
 
   <PropertyGroup>

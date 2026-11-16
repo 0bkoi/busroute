@@ -47,9 +47,20 @@ public static class OsmImporter
         // 文件操作：把整个文件读成字节，再解析成 JSON 文档。
         byte[] bytes = File.ReadAllBytes(jsonPath);
         using JsonDocument document = JsonDocument.Parse(bytes);
+        return ImportDocument(database, document.RootElement);
+    }
 
-        if (document.RootElement.ValueKind != JsonValueKind.Object
-            || !document.RootElement.TryGetProperty("elements", out JsonElement elements)
+    /// <summary>
+    /// 把已经解析好的 Overpass JSON 文档写入数据库。
+    /// </summary>
+    /// <param name="database">已打开的数据库。</param>
+    /// <param name="root">JSON 文档的根元素。</param>
+    /// <returns>导入统计。</returns>
+    /// <exception cref="InvalidDataException">文档不是 Overpass 导出的格式时抛出。</exception>
+    public static ImportResult ImportDocument(TransitDatabase database, JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("elements", out JsonElement elements)
             || elements.ValueKind != JsonValueKind.Array)
         {
             throw new InvalidDataException("文件不是 Overpass 导出的格式：找不到 elements 数组。");

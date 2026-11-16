@@ -480,3 +480,9 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# 本地密钥，不能提交
+.secret/
+
+# 高德接口的原始响应缓存，只在下载数据时用
+data/amap-cache/

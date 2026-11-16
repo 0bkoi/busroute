@@ -46,8 +46,18 @@ public static class Geo
     /// <returns>预估分钟数，向上取整，最少为 1。</returns>
     public static int EstimateMinutes(double lat1, double lon1, double lat2, double lon2)
     {
-        double km = DistanceKm(lat1, lon1, lat2, lon2) * DetourFactor;
-        int minutes = (int)Math.Ceiling(km / AverageSpeedKmh * 60.0);
+        double meters = DistanceKm(lat1, lon1, lat2, lon2) * DetourFactor * 1000.0;
+        return MinutesFromMeters(meters);
+    }
+
+    /// <summary>
+    /// 由沿道路的实际路程估算公交行驶时间：路程除以平均车速。
+    /// </summary>
+    /// <param name="meters">两站之间沿道路的路程，单位米。</param>
+    /// <returns>预估分钟数，向上取整，最少为 1。</returns>
+    public static int MinutesFromMeters(double meters)
+    {
+        int minutes = (int)Math.Ceiling(meters / 1000.0 / AverageSpeedKmh * 60.0);
         return minutes < 1 ? 1 : minutes;
     }
 }

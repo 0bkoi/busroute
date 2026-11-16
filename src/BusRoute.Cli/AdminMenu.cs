@@ -61,20 +61,19 @@ internal static class AdminMenu
     /// 从文件导入公交数据，并显示导入统计。命令行的 import 命令和管理员菜单都调用它。
     /// </summary>
     /// <param name="service">公交服务。</param>
-    /// <param name="path">Overpass 导出的 JSON 文件路径。</param>
+    /// <param name="path">JSON 文件路径，线路文件或 OpenStreetMap 导出文件都可以。</param>
     /// <returns>导入成功返回 true；文件不存在或格式不对返回 false。</returns>
     public static bool ImportFile(TransitService service, string path)
     {
         try
         {
-            ImportResult result = OsmImporter.Import(service.Database, path);
+            ImportResult result = DataImporter.Import(service.Database, path);
             service.Reload();
 
             Ui.Success("导入完成：新增线路 " + result.LinesAdded + " 条，新增站点 " + result.StopsAdded + " 个。");
             AnsiConsole.MarkupLine(
                 "[grey]已存在而跳过 " + result.LinesAlreadyExist + " 条，站点不足两个而无法使用 " +
                 result.LinesUnusable + " 条。[/]");
-            AnsiConsole.MarkupLine("[grey]数据来源：© OpenStreetMap contributors，ODbL 许可。[/]");
             return true;
         }
         catch (IOException ex)
@@ -85,12 +84,58 @@ internal static class AdminMenu
         {
             Ui.Error("文件不是合法的 JSON。");
         }
+        catch (InvalidDataException ex)
+        {
+            Ui.Error(ex.Message);
+        }
 
         return false;
     }
 
     /// <summary>
-    /// 数据管理菜单：批量导入和清空。
+    /// 把全部线路导出到一个线路文件。命令行的 export 命令和管理员菜单都调用它。
+    /// </summary>
+    /// <param name="service">公交服务。</param>
+    /// <param name="path">要写入的文件路径。</param>
+    /// <returns>导出成功返回 true；文件写不进去返回 false。</returns>
+    public static bool ExportFile(TransitService service, string path)
+    {
+        try
+        {
+            int count = LineFile.Export(service.Database, path);
+            Ui.Success("已导出 " + count + " 条线路到 " + Path.GetFullPath(path));
+            return true;
+        }
+        catch (IOException ex)
+        {
+            Ui.Error("写入文件失败：" + ex.Message);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            Ui.Error("没有权限写入这个文件：" + ex.Message);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 找程序自带的南京公交数据文件：优先用高德的（线路全），没有再用 OpenStreetMap 的。
+    /// </summary>
+    /// <returns>数据文件的路径。</returns>
+    private static string FindBundledData()
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "data");
+        string amap = Path.Combine(directory, "nanjing-amap.json");
+        if (File.Exists(amap))
+        {
+            return amap;
+        }
+
+        return Path.Combine(directory, "nanjing-bus.json");
+    }
+
+    /// <summary>
+    /// 数据管理菜单：批量导入、导出和清空。
     /// </summary>
     /// <param name="service">公交服务。</param>
     private static void ManageData(TransitService service)
@@ -100,7 +145,7 @@ internal static class AdminMenu
             Ui.Title("数据管理");
             AnsiConsole.MarkupLine(
                 "当前共有线路 " + service.Lines.Length + " 条，站点 " + service.Stops.Length + " 个。");
-            string choice = Ui.Menu("请选择操作", new string[] { "从文件批量导入", "清空全部线路和站点", "返回" });
+            string choice = Ui.Menu("请选择操作", new string[] { "从文件批量导入", "导出到文件", "清空全部线路和站点", "返回" });
             if (choice == "返回")
             {
                 return;
@@ -108,8 +153,7 @@ internal static class AdminMenu
 
             if (choice == "从文件批量导入")
             {
-                // 默认读程序旁边自带的南京公交数据。
-                string defaultPath = Path.Combine(AppContext.BaseDirectory, "data", "nanjing-bus.json");
+                string defaultPath = FindBundledData();
                 string path = Ui.AskText("JSON 文件路径：", defaultPath);
 
                 // 示例线路是编的，和真实数据混在一起会算出不存在的换乘，所以建议先清空。
@@ -119,6 +163,11 @@ internal static class AdminMenu
                 }
 
                 ImportFile(service, path);
+            }
+            else if (choice == "导出到文件")
+            {
+                string path = Ui.AskText("导出到哪个文件：", "busroute-export.json");
+                ExportFile(service, path);
             }
             else if (AnsiConsole.Confirm("确定清空全部线路和站点吗？此操作不能撤销。", false))
             {
