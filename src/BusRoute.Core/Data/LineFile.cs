@@ -17,6 +17,12 @@ namespace BusRoute.Core.Data;
 public static class LineFile
 {
     /// <summary>
+    /// 同名的两个站相距多少公里以内才算同一个站。
+    /// 同一个站在马路两侧的站台、大型换乘站的不同上车点一般相距不到 500 米。
+    /// </summary>
+    public const double SameStopKm = 0.5;
+
+    /// <summary>
     /// 导出：把数据库里的全部线路和它们经过的站点写成一个线路文件。
     /// </summary>
     /// <param name="database">已打开的数据库。</param>
@@ -119,15 +125,15 @@ public static class LineFile
 
         ImportResult result = new ImportResult();
 
-        // 站名到站点编号的缓存，避免每次都查数据库。
-        Dictionary<string, int> stopIdByName = new Dictionary<string, int>();
+        // 站名到“叫这个名字的各个站点”的缓存，避免每次都查数据库。
+        Dictionary<string, List<Stop>> stopsByName = new Dictionary<string, List<Stop>>();
 
         database.BeginBatch();
         try
         {
             foreach (JsonElement line in lines.EnumerateArray())
             {
-                ImportLine(database, result, stopIdByName, line);
+                ImportLine(database, result, stopsByName, line);
             }
         }
         finally
@@ -144,12 +150,12 @@ public static class LineFile
     /// </summary>
     /// <param name="database">数据库。</param>
     /// <param name="result">导入统计，这里会更新其中的计数。</param>
-    /// <param name="stopIdByName">站名到站点编号的缓存。</param>
+    /// <param name="stopsByName">站名到同名站点列表的缓存。</param>
     /// <param name="line">文件里的一条线路。</param>
     private static void ImportLine(
         TransitDatabase database,
         ImportResult result,
-        Dictionary<string, int> stopIdByName,
+        Dictionary<string, List<Stop>> stopsByName,
         JsonElement line)
     {
         string? name = GetString(line, "name");
@@ -241,23 +247,7 @@ public static class LineFile
         for (int k = 0; k < keptIndexes.Count; k++)
         {
             int i = keptIndexes[k];
-            if (!stopIdByName.TryGetValue(names[i], out int stopId))
-            {
-                Stop? existing = database.FindStopByName(names[i]);
-                if (existing != null)
-                {
-                    stopId = existing.Id;
-                }
-                else
-                {
-                    stopId = database.AddStop(names[i], latitudes[i], longitudes[i]);
-                    result.StopsAdded++;
-                }
-
-                stopIdByName[names[i]] = stopId;
-            }
-
-            stopIds[k] = stopId;
+            stopIds[k] = ResolveStop(database, result, stopsByName, names[i], latitudes[i], longitudes[i]);
         }
 
         string firstBus = GetString(line, "firstBus") ?? OsmImporter.DefaultFirstBus;
@@ -273,6 +263,62 @@ public static class LineFile
             // 文件里的站间时间不是正数等情况：这条线路不可用，继续导入其他线路。
             result.LinesUnusable++;
         }
+    }
+
+    /// <summary>
+    /// 决定文件里的一个站对应数据库里的哪个站点：同名并且离得近（见 <see cref="SameStopKm"/>）的算同一个站；
+    /// 同名但离得远的是碰巧重名的另一个地方（例如主城和溧水各有一个“周岗”），
+    /// 另建一个站点，名字后面加上“（2）”“（3）”。不这样区分，算法会认为能在相距上百公里的两地之间原地换乘。
+    /// </summary>
+    /// <param name="database">数据库。</param>
+    /// <param name="result">导入统计。</param>
+    /// <param name="stopsByName">站名到同名站点列表的缓存。</param>
+    /// <param name="name">站名。</param>
+    /// <param name="latitude">纬度。</param>
+    /// <param name="longitude">经度。</param>
+    /// <returns>站点在数据库里的编号。</returns>
+    private static int ResolveStop(
+        TransitDatabase database,
+        ImportResult result,
+        Dictionary<string, List<Stop>> stopsByName,
+        string name,
+        double latitude,
+        double longitude)
+    {
+        // 第一次遇到这个站名：把数据库里已有的“名字”“名字（2）”“名字（3）”……都读出来。
+        if (!stopsByName.TryGetValue(name, out List<Stop>? sameName))
+        {
+            sameName = new List<Stop>();
+            Stop? existing = database.FindStopByName(name);
+            while (existing != null)
+            {
+                sameName.Add(existing);
+                existing = database.FindStopByName(name + "（" + (sameName.Count + 1) + "）");
+            }
+
+            stopsByName[name] = sameName;
+        }
+
+        // 在同名站点里找一个离得近的。
+        for (int i = 0; i < sameName.Count; i++)
+        {
+            Stop candidate = sameName[i];
+
+            // 经纬度都是 0 表示没有填位置（手动录入的站），无法比较距离，按同一个站处理。
+            bool noPosition = (candidate.Latitude == 0 && candidate.Longitude == 0) || (latitude == 0 && longitude == 0);
+            if (noPosition
+                || Geo.DistanceKm(candidate.Latitude, candidate.Longitude, latitude, longitude) <= SameStopKm)
+            {
+                return candidate.Id;
+            }
+        }
+
+        // 没有离得近的同名站：新建。第一个用原名，之后的加序号。
+        string newName = sameName.Count == 0 ? name : name + "（" + (sameName.Count + 1) + "）";
+        int id = database.AddStop(newName, latitude, longitude);
+        sameName.Add(new Stop(id, newName, latitude, longitude));
+        result.StopsAdded++;
+        return id;
     }
 
     /// <summary>

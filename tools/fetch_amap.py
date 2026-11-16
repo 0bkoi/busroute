@@ -230,6 +230,26 @@ def main():
         used.add(name)
         line["name"] = name
 
+    # 第四步：统一站名写法。不同公司录入的站名有的带间隔号有的不带
+    # （"江东北路·定淮门大街" 和 "江东北路定淮门大街" 是同一个站），统一成出现次数多的那种。
+    counts = {}
+    for line in lines.values():
+        for stop in line["stops"]:
+            counts[stop["name"]] = counts.get(stop["name"], 0) + 1
+    best = {}
+    for name, count in counts.items():
+        key = name.replace("·", "").replace(" ", "")
+        if key not in best or count > counts[best[key]]:
+            best[key] = name
+    renamed = 0
+    for line in lines.values():
+        for stop in line["stops"]:
+            preferred = best[stop["name"].replace("·", "").replace(" ", "")]
+            if preferred != stop["name"]:
+                stop["name"] = preferred
+                renamed += 1
+    print(f"统一了 {renamed} 处站名写法")
+
     output = {
         "source": "高德开放平台公交线路查询",
         "coordinates": "GCJ-02",

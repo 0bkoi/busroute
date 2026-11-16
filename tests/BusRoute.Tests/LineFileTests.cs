@@ -134,4 +134,37 @@ public sealed class LineFileTests : IDisposable
         Assert.Throws<InvalidDataException>(() => DataImporter.Import(_db, _jsonPath));
         Assert.Throws<InvalidDataException>(() => LineFile.Import(_db, _jsonPath));
     }
+
+    [Fact]
+    public void SameNameFarApartBecomesDifferentStops()
+    {
+        // 两条线路都有一个“周岗”：1路的在北纬 32.0，2路的在北纬 31.0（相距一百多公里）。
+        // 3路的“周岗”离 1路的只有一百米左右，是同一个站。
+        File.WriteAllText(_jsonPath, """
+            { "lines": [
+                { "name": "1路", "stops": [ { "name": "甲", "lat": 32.01, "lon": 118.8 }, { "name": "周岗", "lat": 32.0, "lon": 118.8 } ] },
+                { "name": "2路", "stops": [ { "name": "周岗", "lat": 31.0, "lon": 118.8 }, { "name": "乙", "lat": 31.01, "lon": 118.8 } ] },
+                { "name": "3路", "stops": [ { "name": "周岗", "lat": 32.001, "lon": 118.8 }, { "name": "丙", "lat": 32.02, "lon": 118.8 } ] }
+            ] }
+            """);
+
+        ImportResult result = LineFile.Import(_db, _jsonPath);
+        Assert.Equal(3, result.LinesAdded);
+
+        // 甲、周岗、周岗（2）、乙、丙。
+        Assert.Equal(5, result.StopsAdded);
+        Stop near = _db.FindStopByName("周岗")!;
+        Stop far = _db.FindStopByName("周岗（2）")!;
+
+        Assert.Equal(near.Id, _db.FindLineByName("1路")!.StopIds[1]);
+        Assert.Equal(far.Id, _db.FindLineByName("2路")!.StopIds[0]);
+        Assert.Equal(near.Id, _db.FindLineByName("3路")!.StopIds[0]);
+
+        // 再导入一次，远处的“周岗”要认出已有的“周岗（2）”，不能再建一个“周岗（3）”。
+        _db.DeleteLine(_db.FindLineByName("2路")!.Id);
+        ImportResult second = LineFile.Import(_db, _jsonPath);
+        Assert.Equal(1, second.LinesAdded);
+        Assert.Equal(0, second.StopsAdded);
+        Assert.Null(_db.FindStopByName("周岗（3）"));
+    }
 }
