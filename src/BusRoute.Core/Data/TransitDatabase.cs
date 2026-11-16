@@ -1,0 +1,552 @@
+using System.Security.Cryptography;
+using System.Text;
+
+using BusRoute.Core.Model;
+
+using Microsoft.Data.Sqlite;
+
+namespace BusRoute.Core.Data;
+
+/// <summary>
+/// 数据库访问：把站点、线路和用户保存在一个 SQLite 文件里，
+/// 并提供增（Add）、查（Get/Find）、改（Update）、删（Delete）操作。
+/// 表结构参照公交数据的通用格式 GTFS 做了简化。
+/// </summary>
+public sealed class TransitDatabase : IDisposable
+{
+    /// <summary>到数据库文件的连接，对象存在期间一直打开。</summary>
+    private readonly SqliteConnection _connection;
+
+    /// <summary>
+    /// 打开数据库文件；文件不存在时自动创建，并建好所有的表。
+    /// </summary>
+    /// <param name="filePath">数据库文件的路径。</param>
+    public TransitDatabase(string filePath)
+    {
+        SqliteConnectionStringBuilder builder = new SqliteConnectionStringBuilder();
+        builder.DataSource = filePath;
+
+        // 不使用连接池，这样关闭连接后文件立刻被释放。
+        builder.Pooling = false;
+
+        _connection = new SqliteConnection(builder.ConnectionString);
+        _connection.Open();
+
+        // 开启外键检查：删除线路时，它的站点序列会被一起删除。
+        Execute("PRAGMA foreign_keys = ON");
+        CreateTables();
+    }
+
+    /// <summary>
+    /// 关闭数据库连接。
+    /// </summary>
+    public void Dispose()
+    {
+        _connection.Dispose();
+    }
+
+    // ---------------------------------------------------------------- 站点
+
+    /// <summary>
+    /// 增：新增一个站点。
+    /// </summary>
+    /// <param name="name">站名，不能和已有站点重名。</param>
+    /// <param name="latitude">纬度。</param>
+    /// <param name="longitude">经度。</param>
+    /// <returns>新站点的编号。</returns>
+    /// <exception cref="InvalidOperationException">站名已存在时抛出。</exception>
+    public int AddStop(string name, double latitude, double longitude)
+    {
+        if (FindStopByName(name) != null)
+        {
+            throw new InvalidOperationException("站点“" + name + "”已存在。");
+        }
+
+        using SqliteCommand command = CreateCommand(
+            "INSERT INTO stops (name, lat, lon) VALUES ($name, $lat, $lon)");
+        command.Parameters.AddWithValue("$name", name);
+        command.Parameters.AddWithValue("$lat", latitude);
+        command.Parameters.AddWithValue("$lon", longitude);
+        command.ExecuteNonQuery();
+        return GetLastInsertId();
+    }
+
+    /// <summary>
+    /// 查：取出所有站点，按编号排序。
+    /// </summary>
+    /// <returns>站点列表。</returns>
+    public List<Stop> GetStops()
+    {
+        List<Stop> stops = new List<Stop>();
+        using SqliteCommand command = CreateCommand("SELECT id, name, lat, lon FROM stops ORDER BY id");
+        using SqliteDataReader reader = command.ExecuteReader();
+
+        // 每次 Read() 前进到下一行，没有更多行时返回 false。
+        while (reader.Read())
+        {
+            stops.Add(new Stop(reader.GetInt32(0), reader.GetString(1), reader.GetDouble(2), reader.GetDouble(3)));
+        }
+
+        return stops;
+    }
+
+    /// <summary>
+    /// 查：按站名找站点。
+    /// </summary>
+    /// <param name="name">站名。</param>
+    /// <returns>找到的站点；不存在时返回 null。</returns>
+    public Stop? FindStopByName(string name)
+    {
+        using SqliteCommand command = CreateCommand("SELECT id, name, lat, lon FROM stops WHERE name = $name");
+        command.Parameters.AddWithValue("$name", name);
+        using SqliteDataReader reader = command.ExecuteReader();
+        if (reader.Read())
+        {
+            return new Stop(reader.GetInt32(0), reader.GetString(1), reader.GetDouble(2), reader.GetDouble(3));
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 改：修改一个站点的站名和位置。
+    /// </summary>
+    /// <param name="stop">修改后的站点，按其中的编号找到要改的那一行。</param>
+    /// <returns>找到并修改了返回 true；编号不存在返回 false。</returns>
+    public bool UpdateStop(Stop stop)
+    {
+        using SqliteCommand command = CreateCommand(
+            "UPDATE stops SET name = $name, lat = $lat, lon = $lon WHERE id = $id");
+        command.Parameters.AddWithValue("$name", stop.Name);
+        command.Parameters.AddWithValue("$lat", stop.Latitude);
+        command.Parameters.AddWithValue("$lon", stop.Longitude);
+        command.Parameters.AddWithValue("$id", stop.Id);
+        return command.ExecuteNonQuery() > 0;
+    }
+
+    /// <summary>
+    /// 删：删除一个站点。
+    /// </summary>
+    /// <param name="stopId">站点编号。</param>
+    /// <returns>找到并删除了返回 true；编号不存在返回 false。</returns>
+    /// <exception cref="InvalidOperationException">还有线路经过这个站时抛出。</exception>
+    public bool DeleteStop(int stopId)
+    {
+        // 先检查有没有线路还在用这个站，有的话不允许删。
+        using SqliteCommand check = CreateCommand("SELECT COUNT(*) FROM line_stops WHERE stop_id = $id");
+        check.Parameters.AddWithValue("$id", stopId);
+        long usedCount = (long)check.ExecuteScalar()!;
+        if (usedCount > 0)
+        {
+            throw new InvalidOperationException("还有线路经过这个站点，不能删除。");
+        }
+
+        using SqliteCommand command = CreateCommand("DELETE FROM stops WHERE id = $id");
+        command.Parameters.AddWithValue("$id", stopId);
+        return command.ExecuteNonQuery() > 0;
+    }
+
+    // ---------------------------------------------------------------- 线路
+
+    /// <summary>
+    /// 增：新增一条线路。
+    /// </summary>
+    /// <param name="name">线路名，不能和已有线路重名。</param>
+    /// <param name="firstBus">首班车时间。</param>
+    /// <param name="lastBus">末班车时间。</param>
+    /// <param name="stopIds">依次经过的站点编号。</param>
+    /// <param name="minutesToNext">相邻两站之间的预估分钟数。</param>
+    /// <returns>新线路的编号。</returns>
+    /// <exception cref="InvalidOperationException">线路名已存在时抛出。</exception>
+    /// <exception cref="ArgumentException">线路数据不合法时抛出。</exception>
+    public int AddLine(string name, string firstBus, string lastBus, int[] stopIds, int[] minutesToNext)
+    {
+        if (FindLineByName(name) != null)
+        {
+            throw new InvalidOperationException("线路“" + name + "”已存在。");
+        }
+
+        // 借用 Line 的构造函数检查数据是否合法，不合法会在这里抛出异常。
+        Line checkedLine = new Line(0, name, firstBus, lastBus, stopIds, minutesToNext);
+
+        // 事务：线路和它的站点序列要么都写进去，要么都不写。
+        using SqliteTransaction transaction = _connection.BeginTransaction();
+
+        using SqliteCommand command = CreateCommand(
+            "INSERT INTO lines (name, first_bus, last_bus) VALUES ($name, $first, $last)");
+        command.Parameters.AddWithValue("$name", name);
+        command.Parameters.AddWithValue("$first", firstBus);
+        command.Parameters.AddWithValue("$last", lastBus);
+        command.ExecuteNonQuery();
+        int lineId = GetLastInsertId();
+
+        InsertLineStops(lineId, checkedLine.StopIds, checkedLine.MinutesToNext);
+        transaction.Commit();
+        return lineId;
+    }
+
+    /// <summary>
+    /// 查：取出所有线路（包括每条线路的站点序列），按编号排序。
+    /// </summary>
+    /// <returns>线路列表。</returns>
+    public List<Line> GetLines()
+    {
+        // 先读出每条线路的基本信息。
+        List<int> ids = new List<int>();
+        List<string> names = new List<string>();
+        List<string> firstBuses = new List<string>();
+        List<string> lastBuses = new List<string>();
+
+        using (SqliteCommand command = CreateCommand("SELECT id, name, first_bus, last_bus FROM lines ORDER BY id"))
+        using (SqliteDataReader reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                ids.Add(reader.GetInt32(0));
+                names.Add(reader.GetString(1));
+                firstBuses.Add(reader.GetString(2));
+                lastBuses.Add(reader.GetString(3));
+            }
+        }
+
+        // 再逐条读出站点序列，组装成 Line 对象。
+        List<Line> lines = new List<Line>();
+        for (int i = 0; i < ids.Count; i++)
+        {
+            lines.Add(ReadLine(ids[i], names[i], firstBuses[i], lastBuses[i]));
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// 查：按线路名找线路。车次查询功能用它。
+    /// </summary>
+    /// <param name="name">线路名。</param>
+    /// <returns>找到的线路；不存在时返回 null。</returns>
+    public Line? FindLineByName(string name)
+    {
+        int id;
+        string firstBus;
+        string lastBus;
+
+        using (SqliteCommand command = CreateCommand("SELECT id, first_bus, last_bus FROM lines WHERE name = $name"))
+        {
+            command.Parameters.AddWithValue("$name", name);
+            using SqliteDataReader reader = command.ExecuteReader();
+            if (!reader.Read())
+            {
+                return null;
+            }
+
+            id = reader.GetInt32(0);
+            firstBus = reader.GetString(1);
+            lastBus = reader.GetString(2);
+        }
+
+        return ReadLine(id, name, firstBus, lastBus);
+    }
+
+    /// <summary>
+    /// 改：修改一条线路的名字、首末班时间、站点序列和站间时间。
+    /// </summary>
+    /// <param name="line">修改后的线路，按其中的编号找到要改的那一条。</param>
+    /// <returns>找到并修改了返回 true；编号不存在返回 false。</returns>
+    public bool UpdateLine(Line line)
+    {
+        using SqliteTransaction transaction = _connection.BeginTransaction();
+
+        using SqliteCommand command = CreateCommand(
+            "UPDATE lines SET name = $name, first_bus = $first, last_bus = $last WHERE id = $id");
+        command.Parameters.AddWithValue("$name", line.Name);
+        command.Parameters.AddWithValue("$first", line.FirstBus);
+        command.Parameters.AddWithValue("$last", line.LastBus);
+        command.Parameters.AddWithValue("$id", line.Id);
+        if (command.ExecuteNonQuery() == 0)
+        {
+            return false;
+        }
+
+        // 站点序列的修改方式：把旧的全部删掉，再按新的重新写入。
+        using SqliteCommand deleteStops = CreateCommand("DELETE FROM line_stops WHERE line_id = $id");
+        deleteStops.Parameters.AddWithValue("$id", line.Id);
+        deleteStops.ExecuteNonQuery();
+
+        InsertLineStops(line.Id, line.StopIds, line.MinutesToNext);
+        transaction.Commit();
+        return true;
+    }
+
+    /// <summary>
+    /// 删：删除一条线路，它的站点序列会被一起删除。
+    /// </summary>
+    /// <param name="lineId">线路编号。</param>
+    /// <returns>找到并删除了返回 true；编号不存在返回 false。</returns>
+    public bool DeleteLine(int lineId)
+    {
+        using SqliteCommand command = CreateCommand("DELETE FROM lines WHERE id = $id");
+        command.Parameters.AddWithValue("$id", lineId);
+        return command.ExecuteNonQuery() > 0;
+    }
+
+    // ---------------------------------------------------------------- 用户
+
+    /// <summary>
+    /// 增：新增一个用户。密码不直接保存，只保存加盐后的哈希值。
+    /// </summary>
+    /// <param name="name">用户名，不能和已有用户重名。</param>
+    /// <param name="password">密码。</param>
+    /// <param name="role">用户身份。</param>
+    /// <exception cref="InvalidOperationException">用户名已存在时抛出。</exception>
+    public void AddUser(string name, string password, UserRole role)
+    {
+        if (UserExists(name))
+        {
+            throw new InvalidOperationException("用户“" + name + "”已存在。");
+        }
+
+        // 盐是一段随机字符，让相同的密码得到不同的哈希值。
+        string salt = Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
+
+        using SqliteCommand command = CreateCommand(
+            "INSERT INTO users (name, salt, password_hash, role) VALUES ($name, $salt, $hash, $role)");
+        command.Parameters.AddWithValue("$name", name);
+        command.Parameters.AddWithValue("$salt", salt);
+        command.Parameters.AddWithValue("$hash", HashPassword(salt, password));
+        command.Parameters.AddWithValue("$role", (int)role);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// 查：取出所有用户，按用户名排序。
+    /// </summary>
+    /// <returns>用户列表（不含密码）。</returns>
+    public List<UserAccount> GetUsers()
+    {
+        List<UserAccount> users = new List<UserAccount>();
+        using SqliteCommand command = CreateCommand("SELECT name, role FROM users ORDER BY name");
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            users.Add(new UserAccount(reader.GetString(0), (UserRole)reader.GetInt32(1)));
+        }
+
+        return users;
+    }
+
+    /// <summary>
+    /// 查：检查用户名和密码，用于登录。
+    /// </summary>
+    /// <param name="name">用户名。</param>
+    /// <param name="password">密码。</param>
+    /// <returns>登录成功返回用户账号；用户名不存在或密码错误返回 null。</returns>
+    public UserAccount? CheckLogin(string name, string password)
+    {
+        using SqliteCommand command = CreateCommand(
+            "SELECT salt, password_hash, role FROM users WHERE name = $name");
+        command.Parameters.AddWithValue("$name", name);
+        using SqliteDataReader reader = command.ExecuteReader();
+        if (!reader.Read())
+        {
+            return null;
+        }
+
+        string salt = reader.GetString(0);
+        string storedHash = reader.GetString(1);
+
+        // 用同样的盐把输入的密码再算一次哈希，和保存的比较。
+        if (HashPassword(salt, password) != storedHash)
+        {
+            return null;
+        }
+
+        return new UserAccount(name, (UserRole)reader.GetInt32(2));
+    }
+
+    /// <summary>
+    /// 改：修改一个用户的身份。
+    /// </summary>
+    /// <param name="name">用户名。</param>
+    /// <param name="role">新的身份。</param>
+    /// <returns>找到并修改了返回 true；用户不存在返回 false。</returns>
+    public bool UpdateUserRole(string name, UserRole role)
+    {
+        using SqliteCommand command = CreateCommand("UPDATE users SET role = $role WHERE name = $name");
+        command.Parameters.AddWithValue("$role", (int)role);
+        command.Parameters.AddWithValue("$name", name);
+        return command.ExecuteNonQuery() > 0;
+    }
+
+    /// <summary>
+    /// 删：删除一个用户。
+    /// </summary>
+    /// <param name="name">用户名。</param>
+    /// <returns>找到并删除了返回 true；用户不存在返回 false。</returns>
+    public bool DeleteUser(string name)
+    {
+        using SqliteCommand command = CreateCommand("DELETE FROM users WHERE name = $name");
+        command.Parameters.AddWithValue("$name", name);
+        return command.ExecuteNonQuery() > 0;
+    }
+
+    // ---------------------------------------------------------------- 内部辅助函数
+
+    /// <summary>
+    /// 计算密码的哈希值：把盐和密码拼在一起做 SHA-256。
+    /// </summary>
+    /// <param name="salt">盐。</param>
+    /// <param name="password">密码。</param>
+    /// <returns>十六进制字符串形式的哈希值。</returns>
+    private static string HashPassword(string salt, string password)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(salt + password);
+        return Convert.ToHexString(SHA256.HashData(bytes));
+    }
+
+    /// <summary>
+    /// 建表。表已经存在时什么也不做，所以每次打开数据库都可以调用。
+    /// </summary>
+    private void CreateTables()
+    {
+        // 站点表：站名唯一，同名站点就是同一个站。
+        Execute(
+            "CREATE TABLE IF NOT EXISTS stops (" +
+            "id INTEGER PRIMARY KEY, " +
+            "name TEXT NOT NULL UNIQUE, " +
+            "lat REAL NOT NULL, " +
+            "lon REAL NOT NULL)");
+
+        // 线路表：一行是一条单方向的线路。
+        Execute(
+            "CREATE TABLE IF NOT EXISTS lines (" +
+            "id INTEGER PRIMARY KEY, " +
+            "name TEXT NOT NULL UNIQUE, " +
+            "first_bus TEXT NOT NULL, " +
+            "last_bus TEXT NOT NULL)");
+
+        // 线路站点表：线路 line_id 的第 seq 站是 stop_id，
+        // 到下一站要 minutes_to_next 分钟（终点站这一列为空）。
+        Execute(
+            "CREATE TABLE IF NOT EXISTS line_stops (" +
+            "line_id INTEGER NOT NULL REFERENCES lines(id) ON DELETE CASCADE, " +
+            "seq INTEGER NOT NULL, " +
+            "stop_id INTEGER NOT NULL REFERENCES stops(id), " +
+            "minutes_to_next INTEGER, " +
+            "PRIMARY KEY (line_id, seq))");
+
+        // 用户表：role 为 0 是普通用户，1 是管理员。
+        Execute(
+            "CREATE TABLE IF NOT EXISTS users (" +
+            "name TEXT PRIMARY KEY, " +
+            "salt TEXT NOT NULL, " +
+            "password_hash TEXT NOT NULL, " +
+            "role INTEGER NOT NULL)");
+    }
+
+    /// <summary>
+    /// 把一条线路的站点序列写入 line_stops 表。
+    /// </summary>
+    /// <param name="lineId">线路编号。</param>
+    /// <param name="stopIds">依次经过的站点编号。</param>
+    /// <param name="minutesToNext">相邻两站之间的预估分钟数。</param>
+    private void InsertLineStops(int lineId, int[] stopIds, int[] minutesToNext)
+    {
+        for (int seq = 0; seq < stopIds.Length; seq++)
+        {
+            using SqliteCommand command = CreateCommand(
+                "INSERT INTO line_stops (line_id, seq, stop_id, minutes_to_next) " +
+                "VALUES ($line, $seq, $stop, $minutes)");
+            command.Parameters.AddWithValue("$line", lineId);
+            command.Parameters.AddWithValue("$seq", seq);
+            command.Parameters.AddWithValue("$stop", stopIds[seq]);
+
+            // 终点站没有“到下一站的时间”，存成空值。
+            if (seq < minutesToNext.Length)
+            {
+                command.Parameters.AddWithValue("$minutes", minutesToNext[seq]);
+            }
+            else
+            {
+                command.Parameters.AddWithValue("$minutes", DBNull.Value);
+            }
+
+            command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
+    /// 读出一条线路的站点序列，组装成 Line 对象。
+    /// </summary>
+    /// <param name="id">线路编号。</param>
+    /// <param name="name">线路名。</param>
+    /// <param name="firstBus">首班车时间。</param>
+    /// <param name="lastBus">末班车时间。</param>
+    /// <returns>完整的线路对象。</returns>
+    private Line ReadLine(int id, string name, string firstBus, string lastBus)
+    {
+        List<int> stopIds = new List<int>();
+        List<int> minutes = new List<int>();
+
+        using SqliteCommand command = CreateCommand(
+            "SELECT stop_id, minutes_to_next FROM line_stops WHERE line_id = $id ORDER BY seq");
+        command.Parameters.AddWithValue("$id", id);
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            stopIds.Add(reader.GetInt32(0));
+
+            // 终点站的 minutes_to_next 是空值，跳过。
+            if (!reader.IsDBNull(1))
+            {
+                minutes.Add(reader.GetInt32(1));
+            }
+        }
+
+        return new Line(id, name, firstBus, lastBus, stopIds.ToArray(), minutes.ToArray());
+    }
+
+    /// <summary>
+    /// 判断某个用户名是否已存在。
+    /// </summary>
+    /// <param name="name">用户名。</param>
+    /// <returns>存在返回 true。</returns>
+    private bool UserExists(string name)
+    {
+        using SqliteCommand command = CreateCommand("SELECT COUNT(*) FROM users WHERE name = $name");
+        command.Parameters.AddWithValue("$name", name);
+        return (long)command.ExecuteScalar()! > 0;
+    }
+
+    /// <summary>
+    /// 取刚刚插入的那一行的编号。
+    /// </summary>
+    /// <returns>SQLite 自动分配的编号。</returns>
+    private int GetLastInsertId()
+    {
+        using SqliteCommand command = CreateCommand("SELECT last_insert_rowid()");
+        return (int)(long)command.ExecuteScalar()!;
+    }
+
+    /// <summary>
+    /// 创建一条 SQL 命令。SQL 里以 $ 开头的是参数，之后用 Parameters 填值，
+    /// 这样用户输入的内容不会被当成 SQL 语句执行。
+    /// </summary>
+    /// <param name="sql">SQL 语句。</param>
+    /// <returns>还没执行的命令对象。</returns>
+    private SqliteCommand CreateCommand(string sql)
+    {
+        SqliteCommand command = _connection.CreateCommand();
+        command.CommandText = sql;
+        return command;
+    }
+
+    /// <summary>
+    /// 执行一条不带参数、不需要结果的 SQL 语句。
+    /// </summary>
+    /// <param name="sql">SQL 语句。</param>
+    private void Execute(string sql)
+    {
+        using SqliteCommand command = CreateCommand(sql);
+        command.ExecuteNonQuery();
+    }
+}
