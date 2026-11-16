@@ -61,6 +61,8 @@ def keywords():
         words += [r if r.endswith(("路", "线")) else r + "路" for r in refs]
 
     words += [f"B{n}路" for n in range(1, 41)]
+    # B 线里编号不连续的几条：就医专线和江北、江宁的接驳线。
+    words += ["B61路", "B90路", "B600路"] + [f"B{n}路" for n in range(800, 806)]
     words += [f"{n}路" for n in range(400, 1000)]
 
     # 去掉重复的，保持顺序。
