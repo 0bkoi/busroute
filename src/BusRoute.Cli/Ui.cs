@@ -64,6 +64,39 @@ internal static class Ui
     }
 
     /// <summary>
+    /// 让用户输入一行文字。这里用系统自带的整行读取，而不是 Spectre.Console 的逐键读取，
+    /// 因为逐键读取和中文输入法配合不好，会导致无法输入中文。
+    /// </summary>
+    /// <param name="label">提示文字。</param>
+    /// <param name="defaultValue">直接回车时使用的默认值；为 null 表示必须输入内容。</param>
+    /// <returns>用户输入的文字（去掉了首尾空格），或者默认值。</returns>
+    public static string AskText(string label, string? defaultValue = null)
+    {
+        while (true)
+        {
+            AnsiConsole.Markup(Markup.Escape(label));
+            if (defaultValue != null)
+            {
+                AnsiConsole.Markup("[grey](" + Markup.Escape(defaultValue) + ")[/] ");
+            }
+
+            // 输入流结束（例如被重定向）时 ReadLine 返回 null，当作空行处理。
+            string text = (Console.ReadLine() ?? "").Trim();
+            if (text.Length > 0)
+            {
+                return text;
+            }
+
+            if (defaultValue != null)
+            {
+                return defaultValue;
+            }
+
+            Error("不能为空，请重新输入。");
+        }
+    }
+
+    /// <summary>
     /// 让用户选一个站点：先输入关键字，匹配到多个时再从列表里选。
     /// </summary>
     /// <param name="service">公交服务。</param>
@@ -71,7 +104,7 @@ internal static class Ui
     /// <returns>选中的站点；没有匹配的站点时返回 null。</returns>
     public static Stop? PickStop(TransitService service, string label)
     {
-        string keyword = AnsiConsole.Ask<string>(label + "（输入站名或其中几个字）：").Trim();
+        string keyword = AskText(label + "（输入站名或其中几个字）：").Trim();
         List<Stop> matches = service.FindStops(keyword);
 
         if (matches.Count == 0)
@@ -158,7 +191,7 @@ internal static class Ui
     {
         while (true)
         {
-            string text = AnsiConsole.Ask(label + "（格式 06:00）：", defaultValue).Trim();
+            string text = AskText(label + "（格式 06:00）：", defaultValue).Trim();
             if (IsValidTime(text))
             {
                 return text;

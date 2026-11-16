@@ -61,7 +61,7 @@ internal static class QueryMenu
         }
         else if (choice == "车次查询")
         {
-            string keyword = AnsiConsole.Ask<string>("线路名（如 D1）：").Trim();
+            string keyword = Ui.AskText("线路名（如 D1）：").Trim();
             ShowLines(service, keyword);
         }
         else if (choice == "查看全部线路")

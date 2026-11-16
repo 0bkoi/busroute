@@ -26,9 +26,15 @@ internal static class Program
     /// <returns>退出码：0 表示成功，1 表示参数错误或没有查到结果。</returns>
     private static int Main(string[] args)
     {
-        // Windows 的控制台默认不是 UTF-8，不设置的话中文会乱码。
+        // Windows 的控制台默认不是 UTF-8，不设置的话输出的中文会乱码。
         Console.OutputEncoding = Encoding.UTF8;
-        Console.InputEncoding = Encoding.UTF8;
+
+        // 输入编码只在 Windows 上设置：设为 Unicode 后系统按宽字符读键盘，中文才不会丢。
+        // Linux 和 macOS 的终端本来就是 UTF-8，不需要改。
+        if (OperatingSystem.IsWindows())
+        {
+            Console.InputEncoding = Encoding.Unicode;
+        }
 
         string databasePath = Path.Combine(AppContext.BaseDirectory, DatabaseFileName);
         using TransitDatabase database = new TransitDatabase(databasePath);
@@ -132,7 +138,7 @@ internal static class Program
             "[grey]默认账号：管理员 " + SampleData.AdminName + " / " + SampleData.AdminPassword +
             "，普通用户 " + SampleData.UserName + " / " + SampleData.UserPassword + "[/]");
 
-        string name = AnsiConsole.Ask<string>("用户名：");
+        string name = Ui.AskText("用户名：");
         string password = AnsiConsole.Prompt(new TextPrompt<string>("密码：").Secret());
 
         UserAccount? user = service.Database.CheckLogin(name, password);
@@ -151,7 +157,7 @@ internal static class Program
     /// <param name="service">公交服务。</param>
     private static void Register(TransitService service)
     {
-        string name = AnsiConsole.Ask<string>("新用户名：");
+        string name = Ui.AskText("新用户名：");
         string password = AnsiConsole.Prompt(new TextPrompt<string>("密码：").Secret());
 
         try

@@ -106,7 +106,7 @@ internal static class AdminMenu
     /// <param name="service">公交服务。</param>
     private static void AddLine(TransitService service)
     {
-        string name = AnsiConsole.Ask<string>("线路名：").Trim();
+        string name = Ui.AskText("线路名：").Trim();
         string firstBus = Ui.AskTime("首班车时间", "06:00");
         string lastBus = Ui.AskTime("末班车时间", "22:00");
 
@@ -148,7 +148,7 @@ internal static class AdminMenu
 
         if (what == "线路名")
         {
-            name = AnsiConsole.Ask("新的线路名：", line.Name).Trim();
+            name = Ui.AskText("新的线路名：", line.Name).Trim();
         }
         else if (what == "首末班时间")
         {
@@ -216,7 +216,7 @@ internal static class AdminMenu
     /// <returns>站点编号数组；输入不合法或管理员取消时返回 null。</returns>
     private static int[]? AskStopSequence(TransitService service)
     {
-        string text = AnsiConsole.Ask<string>("依次经过的站名（用逗号分隔）：");
+        string text = Ui.AskText("依次经过的站名（用逗号分隔）：");
 
         // 中文逗号和顿号也当作分隔符。
         string[] names = text.Split(
@@ -300,7 +300,7 @@ internal static class AdminMenu
             {
                 if (choice == "新增站点")
                 {
-                    string name = AnsiConsole.Ask<string>("站名：").Trim();
+                    string name = Ui.AskText("站名：").Trim();
                     double latitude = AnsiConsole.Ask("纬度：", 0.0);
                     double longitude = AnsiConsole.Ask("经度：", 0.0);
                     service.Database.AddStop(name, latitude, longitude);
@@ -346,7 +346,7 @@ internal static class AdminMenu
             return;
         }
 
-        string name = AnsiConsole.Ask("站名：", stop.Name).Trim();
+        string name = Ui.AskText("站名：", stop.Name).Trim();
         double latitude = AnsiConsole.Ask("纬度：", stop.Latitude);
         double longitude = AnsiConsole.Ask("经度：", stop.Longitude);
 
@@ -423,7 +423,7 @@ internal static class AdminMenu
             {
                 if (choice == "新增用户")
                 {
-                    string name = AnsiConsole.Ask<string>("用户名：").Trim();
+                    string name = Ui.AskText("用户名：").Trim();
                     string password = AnsiConsole.Prompt(new TextPrompt<string>("密码：").Secret());
                     bool isAdmin = AnsiConsole.Confirm("设为管理员吗？", false);
                     service.Database.AddUser(name, password, isAdmin ? UserRole.Admin : UserRole.User);
