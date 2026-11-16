@@ -115,4 +115,28 @@ public sealed class TransitServiceTests : IDisposable
         Assert.Empty(_service.FindStops("不存在的站"));
         Assert.StartsWith("未知站点", _service.GetStopName(99999));
     }
+
+    [Fact]
+    public void StopSearchIsFuzzyAndRanked()
+    {
+        // “南站”：没有完全相同或开头匹配的，“南京南站”连续包含，排第一；
+        // “南京站”是隔字匹配（南…站），排在后面。
+        List<Stop> result = _service.FindStops("南站");
+        Assert.Equal("南京南站", result[0].Name);
+        Assert.Contains(result, s => s.Name == "南京站");
+
+        // “仙校”两个字不相邻，只能靠隔字匹配找到“南邮仙林校区”。
+        Assert.Equal("南邮仙林校区", _service.FindStops("仙校")[0].Name);
+
+        // 完全相同的排在开头匹配的前面。
+        _db.AddStop("仙林", 0, 0);
+        _service.Reload();
+        Assert.Equal("仙林", _service.FindStops("仙林")[0].Name);
+        Assert.Equal("仙林中心", _service.FindStops("仙林")[1].Name);
+
+        // 顺序反了不算匹配。
+        Assert.False(TransitService.IsSubsequence("站南", "南京站"));
+        Assert.False(TransitService.IsSubsequence("", "南京站"));
+        Assert.True(TransitService.IsSubsequence("d1", "D1上行"));
+    }
 }

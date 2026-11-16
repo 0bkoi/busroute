@@ -10,6 +10,9 @@ namespace BusRoute.Cli;
 /// </summary>
 internal static class Ui
 {
+    /// <summary>选择站点时最多列出多少个候选。</summary>
+    private const int MaxChoices = 40;
+
     /// <summary>
     /// 清屏并显示一个标题。
     /// </summary>
@@ -64,8 +67,7 @@ internal static class Ui
     }
 
     /// <summary>
-    /// 让用户输入一行文字。这里用系统自带的整行读取，而不是 Spectre.Console 的逐键读取，
-    /// 因为逐键读取和中文输入法配合不好，会导致无法输入中文。
+    /// 让用户输入一行文字，支持中文。
     /// </summary>
     /// <param name="label">提示文字。</param>
     /// <param name="defaultValue">直接回车时使用的默认值；为 null 表示必须输入内容。</param>
@@ -80,8 +82,7 @@ internal static class Ui
                 AnsiConsole.Markup("[grey](" + Markup.Escape(defaultValue) + ")[/] ");
             }
 
-            // 输入流结束（例如被重定向）时 ReadLine 返回 null，当作空行处理。
-            string text = (Console.ReadLine() ?? "").Trim();
+            string text = ReadLine().Trim();
             if (text.Length > 0)
             {
                 return text;
@@ -94,6 +95,95 @@ internal static class Ui
 
             Error("不能为空，请重新输入。");
         }
+    }
+
+    /// <summary>
+    /// 读一行键盘输入，自己处理退格。
+    /// 不用系统自带的整行读取，是因为它退格时每个字只擦一格，而汉字占两格，会留下半个字的残影。
+    /// </summary>
+    /// <returns>用户输入的一行文字，不含回车。</returns>
+    private static string ReadLine()
+    {
+        // 输入不是来自键盘（例如被重定向到文件）时不能逐键读，退回到整行读取。
+        if (Console.IsInputRedirected)
+        {
+            return Console.ReadLine() ?? "";
+        }
+
+        // 已输入的字，一个元素是一个字。少数生僻字由两个 char 组成，所以元素用 string。
+        List<string> typed = new List<string>();
+
+        while (true)
+        {
+            // 参数 true 表示按键不自动显示，由下面的代码决定显示什么。
+            ConsoleKeyInfo key = Console.ReadKey(true);
+
+            if (key.Key == ConsoleKey.Enter)
+            {
+                Console.WriteLine();
+                break;
+            }
+
+            if (key.Key == ConsoleKey.Backspace)
+            {
+                if (typed.Count > 0)
+                {
+                    string last = typed[typed.Count - 1];
+                    typed.RemoveAt(typed.Count - 1);
+
+                    // 这个字占几格就擦几格：光标退一格、写一个空格盖住、再退回来。
+                    int width = GetCellWidth(last);
+                    for (int i = 0; i < width; i++)
+                    {
+                        Console.Write("\b \b");
+                    }
+                }
+
+                continue;
+            }
+
+            // 方向键、功能键等没有对应的可显示字符，忽略。
+            char c = key.KeyChar;
+            if (c == '\0' || char.IsControl(c))
+            {
+                continue;
+            }
+
+            string element = c.ToString();
+
+            // 由两个 char 组成的字：再读一个 char 拼起来。
+            if (char.IsHighSurrogate(c))
+            {
+                element += Console.ReadKey(true).KeyChar;
+            }
+
+            typed.Add(element);
+            Console.Write(element);
+        }
+
+        return string.Concat(typed);
+    }
+
+    /// <summary>
+    /// 一个字在终端里占几格：汉字、全角符号等占两格，其余占一格。
+    /// </summary>
+    /// <param name="element">一个字。</param>
+    /// <returns>1 或 2。</returns>
+    private static int GetCellWidth(string element)
+    {
+        int code = char.ConvertToUtf32(element, 0);
+
+        // 下面是 Unicode 里“宽字符”的主要区段。
+        bool wide = (code >= 0x1100 && code <= 0x115F) // 韩文字母
+            || (code >= 0x2E80 && code <= 0xA4CF) // 中日韩部首、标点、假名、汉字
+            || (code >= 0xAC00 && code <= 0xD7A3) // 韩文音节
+            || (code >= 0xF900 && code <= 0xFAFF) // 兼容汉字
+            || (code >= 0xFE30 && code <= 0xFE4F) // 竖排标点
+            || (code >= 0xFF00 && code <= 0xFF60) // 全角字母和标点
+            || (code >= 0xFFE0 && code <= 0xFFE6) // 全角货币符号
+            || code >= 0x20000; // 扩展区汉字
+
+        return wide ? 2 : 1;
     }
 
     /// <summary>
@@ -113,14 +203,23 @@ internal static class Ui
             return null;
         }
 
-        // 只有一个匹配，或者有完全同名的（排在第一个），就直接用它。
-        if (matches.Count == 1 || matches[0].Name == keyword)
+        // 只有一个匹配才直接用它。有多个时一律让用户选：
+        // 完全同名的排在第一个，直接回车就是它，同时也能看到名字相近的其他站。
+        if (matches.Count == 1)
         {
             return matches[0];
         }
 
+        // 匹配太多时只列出最相关的一部分，提示用户多输入几个字。
+        string title = "找到 " + matches.Count + " 个站点，请选择" + label;
+        if (matches.Count > MaxChoices)
+        {
+            title += "（只列出前 " + MaxChoices + " 个，没有想要的请多输入几个字）";
+            matches = matches.GetRange(0, MaxChoices);
+        }
+
         SelectionPrompt<Stop> prompt = new SelectionPrompt<Stop>();
-        prompt.Title = "找到多个站点，请选择" + label;
+        prompt.Title = title;
         prompt.PageSize = 15;
         prompt.Converter = StopToText;
         prompt.AddChoices(matches);

@@ -37,7 +37,9 @@ internal static class Program
             Console.InputEncoding = Encoding.Unicode;
         }
 
-        string databasePath = Path.Combine(AppContext.BaseDirectory, DatabaseFileName);
+        // 数据库默认放在程序旁边；设置了环境变量 BUSROUTE_DB 时改用它指定的文件（测试时用）。
+        string databasePath = Environment.GetEnvironmentVariable("BUSROUTE_DB")
+            ?? Path.Combine(AppContext.BaseDirectory, DatabaseFileName);
         using TransitDatabase database = new TransitDatabase(databasePath);
 
         // 第一次运行时写入预设的线路和默认账号。
