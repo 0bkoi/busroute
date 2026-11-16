@@ -1,0 +1,42 @@
+name: CI
+
+# 每次推送到 main 或发起 PR 时运行：格式检查 + 编译 + 测试 + 覆盖率。
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: 还原依赖
+        run: dotnet restore
+
+      # 格式检查只需在一个系统上跑。
+      - name: 检查代码格式
+        if: matrix.os == 'ubuntu-latest'
+        run: dotnet format --verify-no-changes --no-restore
+
+      - name: 编译（警告即错误，缺注释也算错误）
+        run: dotnet build --no-restore -c Release
+
+      - name: 测试并收集覆盖率
+        run: dotnet test --no-build -c Release --collect:"XPlat Code Coverage" --results-directory coverage
+
+      - name: 上传覆盖率报告
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/**/coverage.cobertura.xml

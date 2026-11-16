@@ -1,0 +1,17 @@
+<Project>
+  <!-- 所有项目共用的编译设置，放在仓库根目录，MSBuild 会自动加载。 -->
+  <PropertyGroup>
+    <!-- 开启可空引用类型检查：可能为 null 的地方编译器会警告。 -->
+    <Nullable>enable</Nullable>
+    <!-- 所有警告都当作错误，保证主分支没有警告。 -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- 让 dotnet format / 编译时也检查 .editorconfig 里的代码风格。 -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+  <!-- 注释强制：非测试项目必须给每个公开的类型和成员写 XML 文档注释，
+       缺注释会报 CS1591，上面已把警告当错误，所以缺注释就编译不过。 -->
+  <PropertyGroup Condition="!$(MSBuildProjectName.EndsWith('.Tests'))">
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>

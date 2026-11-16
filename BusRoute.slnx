@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BusRoute.Cli/BusRoute.Cli.csproj" />
+    <Project Path="src/BusRoute.Core/BusRoute.Core.csproj" />
+    <Project Path="src/BusRoute.Gui/BusRoute.Gui.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BusRoute.Tests/BusRoute.Tests.csproj" />
+  </Folder>
+</Solution>

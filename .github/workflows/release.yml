@@ -1,0 +1,40 @@
+name: Release
+
+# 打 v 开头的 tag（如 v1.0.0）时，发布 Windows 自包含单文件 exe，
+# 不需要安装 .NET，双击即可运行。
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publish-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: 测试
+        run: dotnet test -c Release
+
+      - name: 发布命令行版
+        run: >
+          dotnet publish src/BusRoute.Cli -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -o out
+
+      - name: 发布图形界面版
+        run: >
+          dotnet publish src/BusRoute.Gui -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -o out
+
+      - name: 创建 Release 并上传 exe
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.exe
