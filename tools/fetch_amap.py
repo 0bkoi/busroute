@@ -6,11 +6,14 @@
 
     python3 tools/fetch_amap.py
 
-每个关键字的原始响应缓存在 data/amap-cache/，中断后重新运行会接着下载。
+每个关键字的原始响应缓存在 data/amap-cache/，中断后重新运行会接着下载；
+加 --offline 则不联网，只用缓存重新生成文件。
 """
 
 import json
 import math
+import os
+import re
 import sys
 import time
 import urllib.parse
@@ -18,7 +21,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-KEY_FILE = ROOT / ".secret" / "amap.web.key"
+# 默认读 .secret/amap.web.key；想换一个 key 文件时设置环境变量 AMAP_KEY_FILE。
+KEY_FILE = Path(os.environ.get("AMAP_KEY_FILE", ROOT / ".secret" / "amap.web.key"))
 CACHE_DIR = ROOT / "data" / "amap-cache"
 OUTPUT = ROOT / "data" / "nanjing-amap.json"
 
@@ -30,20 +34,51 @@ CITY_CODE = "025"
 PAUSE = 0.4
 
 
+def base_name(line_name):
+    """去掉线路名里括号中的起终点和斜杠后的别名："325路(甲--乙)" 变成 "325路"。"""
+    return re.split(r"[(（/]", line_name)[0]
+
+
 def keywords():
-    """生成要查询的线路名：1路到999路，以及 D、Y、G 开头的线路。"""
-    words = [f"{n}路" for n in range(1, 1000)]
-    words += [f"D{n}路" for n in range(1, 61)]
-    words += [f"Y{n}路" for n in range(1, 41)]
-    words += [f"G{n}路" for n in range(1, 13)]
-    return words
+    """生成要查询的线路名，按优先级排序，配额不够时先拿到最有用的。
+
+    1路到199路是主城区线路；300 多路在栖霞、仙林；200 多路是主城的微循环线；
+    D 开头是大站快车，Y 开头是夜间线，G 开头是观光线；其余编号主要在江北和江宁。
+    """
+    words = [f"{n}路" for n in range(1, 200)]
+    words += [f"{n}路" for n in range(300, 400)]
+    words += [f"{n}路" for n in range(200, 300)]
+    for prefix, last in (("D", 70), ("Y", 40), ("G", 20)):
+        words += [f"{prefix}{n}路" for n in range(1, last + 1)]
+
+    # OpenStreetMap 数据里出现过的线路编号确定存在，排在盲目枚举之前。
+    osm_file = ROOT / "data" / "nanjing-bus.json"
+    if osm_file.exists():
+        elements = json.loads(osm_file.read_text(encoding="utf-8"))["elements"]
+        refs = sorted({e["tags"]["ref"].strip() for e in elements if e["type"] == "relation" and e.get("tags", {}).get("ref")})
+        words += [r if r.endswith(("路", "线")) else r + "路" for r in refs]
+
+    words += [f"B{n}路" for n in range(1, 41)]
+    words += [f"{n}路" for n in range(400, 1000)]
+
+    # 去掉重复的，保持顺序。
+    return list(dict.fromkeys(words))
+
+
+def cached(keyword):
+    """读取某个关键字已缓存的响应；没有缓存时返回 None。"""
+    cache = CACHE_DIR / (keyword + ".json")
+    if cache.exists():
+        return json.loads(cache.read_text(encoding="utf-8"))
+    return None
 
 
 def fetch(keyword, key):
     """查询一个线路名，返回接口的 JSON；结果缓存在文件里，已缓存的不再请求。"""
     cache = CACHE_DIR / (keyword + ".json")
-    if cache.exists():
-        return json.loads(cache.read_text(encoding="utf-8"))
+    data = cached(keyword)
+    if data is not None:
+        return data
 
     query = urllib.parse.urlencode(
         {"city": CITY, "keywords": keyword, "extensions": "all", "offset": 20, "key": key}
@@ -138,31 +173,62 @@ def convert(busline):
     return line
 
 
-def main():
-    key = KEY_FILE.read_text(encoding="utf-8").strip()
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+def collect(data, lines):
+    """把一次响应里的南京公交线路都收进 lines（按线路编号去重）。
 
-    lines = {}
-    words = keywords()
-    for number, keyword in enumerate(words, 1):
-        try:
-            data = fetch(keyword, key)
-        except RuntimeError as error:
-            print(f"在 {keyword} 停止：{error}", file=sys.stderr)
-            break
-
-        for busline in data.get("buslines") or []:
-            # 接口是模糊匹配，查 "1路" 也会返回 "11路"，只留名字完全对上的南京线路。
-            if busline.get("citycode") != CITY_CODE or not busline["name"].startswith(keyword + "("):
-                continue
-            if busline.get("status") != "1" or busline["id"] in lines:
-                continue
+    接口是模糊匹配：查 "20路" 还会返回 "20路区间"、"B20路"、"D20路" 等。
+    这些也都是真实线路，全部保留，一次请求就能多拿几条。
+    """
+    for busline in data.get("buslines") or []:
+        kind = busline.get("type")
+        if busline.get("citycode") != CITY_CODE or busline.get("status") != "1":
+            continue
+        if isinstance(kind, str) and ("地铁" in kind or "轨道" in kind):
+            continue
+        if busline["id"] not in lines:
             line = convert(busline)
             if line:
                 lines[busline["id"]] = line
 
-        if number % 50 == 0:
-            print(f"{number}/{len(words)} 个关键字，已得到 {len(lines)} 条线路", flush=True)
+
+def main():
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 第一步：把已缓存的响应全部读进来，不花任何请求。
+    lines = {}
+    for cache in sorted(CACHE_DIR.glob("*.json")):
+        collect(json.loads(cache.read_text(encoding="utf-8")), lines)
+    print(f"缓存里已有 {len(lines)} 条线路", flush=True)
+
+    # 第二步：只请求“还没查过、而且还没拿到”的线路名，不浪费配额。
+    # 加参数 --offline 时跳过这一步，只用缓存重新生成文件。
+    if "--offline" not in sys.argv:
+        key = KEY_FILE.read_text(encoding="utf-8").strip()
+        requests = 0
+        for keyword in keywords():
+            known = {base_name(line["name"]) for line in lines.values()}
+            if keyword in known or cached(keyword) is not None:
+                continue
+            try:
+                collect(fetch(keyword, key), lines)
+            except RuntimeError as error:
+                print(f"在 {keyword} 停止：{error}", file=sys.stderr)
+                break
+            requests += 1
+            if requests % 20 == 0:
+                print(f"已请求 {requests} 次，共 {len(lines)} 条线路（刚查完 {keyword}）", flush=True)
+        print(f"本次共请求 {requests} 次", flush=True)
+
+    # 第三步：有些线路名字完全相同（同一条线路的不同班次），后面的加上序号。
+    used = set()
+    for line in lines.values():
+        name = line["name"]
+        number = 2
+        while name in used:
+            name = f"{line['name']}#{number}"
+            number += 1
+        used.add(name)
+        line["name"] = name
 
     output = {
         "source": "高德开放平台公交线路查询",
