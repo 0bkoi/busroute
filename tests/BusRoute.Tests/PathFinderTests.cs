@@ -24,7 +24,7 @@ public class PathFinderTests
             new Line(4, "快线甲", "06:00", "22:00", new int[] { A, 7, 8 }, new int[] { 2, 2 }),
             new Line(5, "快线乙", "06:00", "22:00", new int[] { 8, 10, Z }, new int[] { 2, 2 }),
         };
-        return new TransitGraph(lines, new FixedTransferWait(5));
+        return new TransitGraph(lines, new StoredTravelTime(5));
     }
 
     /// <summary>把路径上依次乘坐的线路名取出来（相邻重复的只留一个）。</summary>

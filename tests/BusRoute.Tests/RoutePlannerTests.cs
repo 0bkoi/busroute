@@ -29,7 +29,7 @@ public class RoutePlannerTests
 
     private static TransitGraph BuildGraph()
     {
-        return new TransitGraph(BuildLines(), new FixedTransferWait(5));
+        return new TransitGraph(BuildLines(), new StoredTravelTime(5));
     }
 
     [Fact]

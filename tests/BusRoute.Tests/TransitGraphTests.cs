@@ -14,7 +14,7 @@ public class TransitGraphTests
     {
         Line line1 = new Line(1, "1路", "06:00", "22:00", new int[] { 1, 2, 3 }, new int[] { 3, 4 });
         Line line2 = new Line(2, "2路", "06:30", "21:30", new int[] { 4, 2, 5 }, new int[] { 2, 5 });
-        return new TransitGraph(new Line[] { line1, line2 }, new FixedTransferWait(5));
+        return new TransitGraph(new Line[] { line1, line2 }, new StoredTravelTime(5));
     }
 
     [Fact]
@@ -91,5 +91,37 @@ public class TransitGraphTests
     {
         Assert.Throws<ArgumentException>(
             () => new Line(1, "坏线路", "06:00", "22:00", new int[] { 1, 2 }, new int[] { 0 }));
+    }
+
+    /// <summary>测试用的时间来源：乘车一律 10 分钟，等车一律 1 分钟，不看线路里存的值。</summary>
+    private sealed class ConstantTime : ITravelTimeSource
+    {
+        public int GetRideMinutes(Line line, int position)
+        {
+            return 10;
+        }
+
+        public int GetWaitMinutes(int stopId, Line toLine)
+        {
+            return 1;
+        }
+    }
+
+    [Fact]
+    public void EdgeMinutesComeFromTimeSource()
+    {
+        // 换一个时间来源，图里的分钟数就跟着变，说明建图没有绕过接口。
+        Line line1 = new Line(1, "1路", "06:00", "22:00", new int[] { 1, 2, 3 }, new int[] { 3, 4 });
+        Line line2 = new Line(2, "2路", "06:30", "21:30", new int[] { 4, 2, 5 }, new int[] { 2, 5 });
+        TransitGraph graph = new TransitGraph(new Line[] { line1, line2 }, new ConstantTime());
+
+        Assert.Equal(10, graph.GetEdges(0)[0].Minutes);
+        Assert.Equal(1, graph.GetEdges(1)[1].Minutes);
+    }
+
+    [Fact]
+    public void StoredTravelTimeRejectsNonPositiveWait()
+    {
+        Assert.Throws<ArgumentException>(() => new StoredTravelTime(0));
     }
 }

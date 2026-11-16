@@ -19,7 +19,7 @@ public sealed class TransitServiceTests : IDisposable
         _path = Path.Combine(Path.GetTempPath(), "busroute-test-" + Guid.NewGuid().ToString("N") + ".db");
         _db = new TransitDatabase(_path);
         SampleData.SeedIfEmpty(_db);
-        _service = new TransitService(_db, new FixedTransferWait(5));
+        _service = new TransitService(_db, new StoredTravelTime(5));
     }
 
     public void Dispose()

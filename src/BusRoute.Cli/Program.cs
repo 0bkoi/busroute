@@ -36,7 +36,7 @@ internal static class Program
         // 第一次运行时写入预设的线路和默认账号。
         SampleData.SeedIfEmpty(database);
 
-        TransitService service = new TransitService(database, new FixedTransferWait());
+        TransitService service = new TransitService(database, new StoredTravelTime());
 
         if (args.Length > 0)
         {

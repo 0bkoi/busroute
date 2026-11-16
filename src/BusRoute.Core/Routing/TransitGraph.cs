@@ -30,8 +30,8 @@ public class TransitGraph
     /// 根据线路建图。
     /// </summary>
     /// <param name="lines">所有线路。</param>
-    /// <param name="transferWait">换乘等车时间的计算方式。</param>
-    public TransitGraph(Line[] lines, ITransferWait transferWait)
+    /// <param name="timeSource">时间来源，乘车边和换乘边的分钟数都向它询问。</param>
+    public TransitGraph(Line[] lines, ITravelTimeSource timeSource)
     {
         _lines = lines;
 
@@ -76,7 +76,8 @@ public class TransitGraph
             for (int p = 0; p < lines[l].MinutesToNext.Length; p++)
             {
                 int from = _lineFirstNode[l] + p;
-                _edges[from].Add(new Edge(from + 1, lines[l].MinutesToNext[p], false));
+                int ride = timeSource.GetRideMinutes(lines[l], p);
+                _edges[from].Add(new Edge(from + 1, ride, false));
             }
         }
 
@@ -98,7 +99,7 @@ public class TransitGraph
                         continue;
                     }
 
-                    int wait = transferWait.GetWaitMinutes(stopId, lines[_nodeLine[to]]);
+                    int wait = timeSource.GetWaitMinutes(stopId, lines[_nodeLine[to]]);
                     _edges[from].Add(new Edge(to, wait, true));
                 }
             }

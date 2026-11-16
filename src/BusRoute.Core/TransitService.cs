@@ -13,8 +13,8 @@ public class TransitService
     /// <summary>数据库，数据的唯一来源。</summary>
     private readonly TransitDatabase _database;
 
-    /// <summary>换乘等车时间的计算方式。</summary>
-    private readonly ITransferWait _transferWait;
+    /// <summary>时间来源：乘车时间和换乘等车时间都从它取。</summary>
+    private readonly ITravelTimeSource _timeSource;
 
     /// <summary>内存中的所有站点。</summary>
     private Stop[] _stops = new Stop[0];
@@ -32,12 +32,12 @@ public class TransitService
     /// 创建服务并从数据库读入数据。
     /// </summary>
     /// <param name="database">已打开的数据库。</param>
-    /// <param name="transferWait">换乘等车时间的计算方式。</param>
-    public TransitService(TransitDatabase database, ITransferWait transferWait)
+    /// <param name="timeSource">时间来源。</param>
+    public TransitService(TransitDatabase database, ITravelTimeSource timeSource)
     {
         _database = database;
-        _transferWait = transferWait;
-        _graph = new TransitGraph(_lines, _transferWait);
+        _timeSource = timeSource;
+        _graph = new TransitGraph(_lines, _timeSource);
         Reload();
     }
 
@@ -73,7 +73,7 @@ public class TransitService
             _stopById[_stops[i].Id] = _stops[i];
         }
 
-        _graph = new TransitGraph(_lines, _transferWait);
+        _graph = new TransitGraph(_lines, _timeSource);
     }
 
     /// <summary>
