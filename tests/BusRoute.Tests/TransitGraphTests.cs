@@ -7,6 +7,8 @@ namespace BusRoute.Tests;
 /// 建图的测试。使用的小网络：
 /// 1路: A(1) -3分-> B(2) -4分-> C(3)
 /// 2路: D(4) -2分-> B(2) -5分-> E(5)
+/// 节点编号：线路节点 0..5（1路的 A、B、C，2路的 D、B、E），
+/// 然后每个站两个站点节点，按站第一次出现的顺序 A、B、C、D、E：A 到站 6、A 出发 7，B 到站 8、B 出发 9，……，E 到站 14、E 出发 15。
 /// </summary>
 public class TransitGraphTests
 {
@@ -18,65 +20,106 @@ public class TransitGraphTests
     }
 
     [Fact]
-    public void NodeCountIsSumOfStopsOnAllLines()
+    public void NodeCountIsLineNodesPlusTwoPerStop()
     {
-        Assert.Equal(6, BuildSample().NodeCount);
+        // 6 个线路节点，加上 5 个站各 2 个站点节点。
+        Assert.Equal(16, BuildSample().NodeCount);
     }
 
     [Fact]
-    public void NodesAreNumberedLineByLine()
+    public void NodesAreNumberedLineByLineThenStopByStop()
     {
         TransitGraph graph = BuildSample();
 
-        // 节点 4 应该是 2路的第 1 站，也就是 B。
+        // 节点 4 是 2路的第 1 站，也就是 B。
+        Assert.True(graph.IsLineNode(4));
         Assert.Equal("2路", graph.GetLine(4).Name);
         Assert.Equal(2, graph.GetStopId(4));
+
+        // B 是第 2 个出现的站（序号 1），到站节点 6 + 2×1 = 8，出发节点 9。
+        Assert.Equal(8, graph.ArriveNode(2));
+        Assert.Equal(9, graph.DepartNode(2));
+        Assert.False(graph.IsLineNode(8));
+        Assert.Equal(2, graph.GetStopId(8));
+        Assert.Throws<ArgumentException>(() => graph.GetLine(8));
     }
 
     [Fact]
-    public void RideEdgeGoesToNextStopWithSegmentMinutes()
+    public void FirstStopOnlyRidesOn()
     {
-        TransitGraph graph = BuildSample();
-
-        // 节点 0 是 1路的 A，只有一条乘车边通向节点 1（B），3 分钟。
-        List<Edge> edges = graph.GetEdges(0);
+        // 节点 0 是 1路的起点站 A：只有一条乘车边通向节点 1（B），3 分钟；在起点站下车没有意义，所以没有下车边。
+        List<Edge> edges = BuildSample().GetEdges(0);
         Assert.Single(edges);
         Assert.Equal(1, edges[0].To);
         Assert.Equal(3, edges[0].Minutes);
-        Assert.False(edges[0].IsTransfer);
+        Assert.Equal(EdgeKind.Ride, edges[0].Kind);
     }
 
     [Fact]
-    public void LastStopHasNoRideEdge()
+    public void LastStopOnlyGetsOff()
     {
-        // 节点 2 是 1路的终点 C，没有别的线路经过，所以没有出边。
-        Assert.Empty(BuildSample().GetEdges(2));
+        // 节点 2 是 1路的终点站 C：只有一条下车边，通向 C 的到站节点 10。
+        List<Edge> edges = BuildSample().GetEdges(2);
+        Assert.Single(edges);
+        Assert.Equal(10, edges[0].To);
+        Assert.Equal(EdgeKind.Alight, edges[0].Kind);
+        Assert.Equal(0, edges[0].Minutes);
     }
 
     [Fact]
-    public void SharedStopHasTransferEdgesBothWays()
+    public void TransferGoesThroughTheStopNodes()
     {
         TransitGraph graph = BuildSample();
 
-        // B 站上有两个节点：1路的节点 1 和 2路的节点 4。
+        // B 站上有两个线路节点：1路的节点 1 和 2路的节点 4。
         Assert.Equal(new List<int> { 1, 4 }, graph.GetNodesAtStop(2));
 
-        // 节点 1 的出边：乘车到 C，以及换乘到 2路。
-        List<Edge> from1 = graph.GetEdges(1);
-        Assert.Equal(2, from1.Count);
-        Assert.Equal(4, from1[1].To);
-        Assert.Equal(5, from1[1].Minutes);
-        Assert.True(from1[1].IsTransfer);
+        // 在 B 站从 1路换到 2路：节点 1 下车到 8（B 到站），原地不走到 9（B 出发），
+        // 上车并坐到 2路的下一站 E（节点 5），等车 5 分钟加乘车 5 分钟。
+        Assert.Contains(graph.GetEdges(1), e => e.To == 8 && e.Kind == EdgeKind.Alight);
+        Assert.Contains(graph.GetEdges(8), e => e.To == 9 && e.Kind == EdgeKind.Stay);
+        Assert.Contains(graph.GetEdges(9), e => e.To == 5 && e.Kind == EdgeKind.Board && e.Minutes == 10);
 
-        // 反方向也有换乘边。
-        List<Edge> from4 = graph.GetEdges(4);
-        Assert.Contains(from4, e => e.To == 1 && e.IsTransfer);
+        // 上车边不连到 B 站自己的线路节点，所以不能“上车后马上下车”。
+        Assert.DoesNotContain(graph.GetEdges(9), e => e.To == 4 || e.To == 1);
+
+        // 反方向也能换：B 出发也能上 1路，坐到 C（节点 2），等车 5 加乘车 4。
+        Assert.Contains(graph.GetEdges(9), e => e.To == 2 && e.Kind == EdgeKind.Board && e.Minutes == 9);
     }
 
     [Fact]
     public void UnknownStopHasNoNodes()
     {
-        Assert.Empty(BuildSample().GetNodesAtStop(999));
+        TransitGraph graph = BuildSample();
+        Assert.Empty(graph.GetNodesAtStop(999));
+        Assert.Equal(-1, graph.ArriveNode(999));
+        Assert.Equal(-1, graph.DepartNode(999));
+    }
+
+    [Fact]
+    public void NearbyStopsGetWalkEdgesOnlyFromArriveToDepart()
+    {
+        // 两条线路没有共同的站，但 B 和 F 相距约 300 米；G 离 B 约 3 公里。
+        Stop[] stops =
+        {
+            new Stop(1, "A", 32.000, 118.700),
+            new Stop(2, "B", 32.010, 118.700),
+            new Stop(6, "F", 32.0127, 118.700),
+            new Stop(7, "G", 32.040, 118.700),
+        };
+        Line line1 = new Line(1, "1路", "06:00", "22:00", new int[] { 1, 2 }, new int[] { 3 });
+        Line line3 = new Line(3, "3路", "06:00", "22:00", new int[] { 6, 7 }, new int[] { 4 });
+        TransitGraph graph = new TransitGraph(new Line[] { line1, line3 }, new StoredTravelTime(5), stops);
+
+        // B 到站 → F 出发：步行，距离是直线距离乘 1.3，约 390 米，按每分钟 80 米算要 5 分钟。
+        Edge walk = graph.GetEdges(graph.ArriveNode(2)).Find(e => e.Kind == EdgeKind.Walk && e.To == graph.DepartNode(6));
+        Assert.Equal(EdgeKind.Walk, walk.Kind);
+        Assert.InRange(walk.Meters, 380, 400);
+        Assert.Equal(5, walk.Minutes);
+
+        // 出发节点没有步行边（走完必须上车），离得太远的 G 也没有。
+        Assert.DoesNotContain(graph.GetEdges(graph.DepartNode(2)), e => e.Kind == EdgeKind.Walk);
+        Assert.DoesNotContain(graph.GetEdges(graph.ArriveNode(2)), e => e.To == graph.DepartNode(7));
     }
 
     [Fact]
@@ -116,7 +159,8 @@ public class TransitGraphTests
         TransitGraph graph = new TransitGraph(new Line[] { line1, line2 }, new ConstantTime());
 
         Assert.Equal(10, graph.GetEdges(0)[0].Minutes);
-        Assert.Equal(1, graph.GetEdges(1)[1].Minutes);
+        // 上车边：等车 1 分钟加乘车 10 分钟。
+        Assert.Contains(graph.GetEdges(graph.DepartNode(2)), e => e.Kind == EdgeKind.Board && e.Minutes == 11);
     }
 
     [Fact]

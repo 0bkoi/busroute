@@ -27,12 +27,18 @@ public class PathFinderTests
         return new TransitGraph(lines, new StoredTravelTime(5));
     }
 
-    /// <summary>把路径上依次乘坐的线路名取出来（相邻重复的只留一个）。</summary>
+    /// <summary>把路径上依次乘坐的线路名取出来（相邻重复的只留一个，站点节点跳过）。</summary>
     private static List<string> LineNames(TransitGraph graph, List<int> path)
     {
         List<string> names = new List<string>();
         for (int i = 0; i < path.Count; i++)
         {
+            // 站点节点（到站、出发）不属于任何线路，跳过。
+            if (!graph.IsLineNode(path[i]))
+            {
+                continue;
+            }
+
             string name = graph.GetLine(path[i]).Name;
             if (names.Count == 0 || names[names.Count - 1] != name)
             {
@@ -99,11 +105,13 @@ public class PathFinderTests
     }
 
     [Fact]
-    public void SameOriginAndDestinationGivesSingleNode()
+    public void SameOriginAndDestinationStaysPut()
     {
-        List<int>? path = PathFinder.FindPath(BuildNetwork(), A, A, Strategy.ShortestTime);
+        TransitGraph graph = BuildNetwork();
+        List<int>? path = PathFinder.FindPath(graph, A, A, Strategy.ShortestTime);
 
+        // 起点是 A 的到站节点，终点是 A 的出发节点，中间是一条“原地不走”的边，不坐车。
         Assert.NotNull(path);
-        Assert.Single(path);
+        Assert.Equal(new List<int> { graph.ArriveNode(A), graph.DepartNode(A) }, path);
     }
 }

@@ -27,4 +27,10 @@ public class RideSegment
 
     /// <summary>这一段的乘车分钟数。</summary>
     public int Minutes { get; set; }
+
+    /// <summary>上车之前要走多少米：从起点、或者从上一段的下车站走到这一段的上车站。不用走时是 0。</summary>
+    public int WalkMetersBefore { get; set; }
+
+    /// <summary>上车之前要走多少分钟。</summary>
+    public int WalkMinutesBefore { get; set; }
 }
