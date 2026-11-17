@@ -292,28 +292,6 @@ internal static class Ui
     }
 
     /// <summary>
-    /// 让用户从所有线路里选一条。
-    /// </summary>
-    /// <param name="service">公交服务。</param>
-    /// <param name="title">提示文字。</param>
-    /// <returns>选中的线路；一条线路都没有时返回 null。</returns>
-    public static Line? PickLine(TransitService service, string title)
-    {
-        if (service.Lines.Length == 0)
-        {
-            Error("还没有任何线路。");
-            return null;
-        }
-
-        SelectionPrompt<Line> prompt = new SelectionPrompt<Line>();
-        prompt.Title = title;
-        prompt.PageSize = 15;
-        prompt.Converter = LineToText;
-        prompt.AddChoices(service.Lines);
-        return AnsiConsole.Prompt(prompt);
-    }
-
-    /// <summary>
     /// 把一串站点编号连成“甲 → 乙 → 丙”的文字。
     /// </summary>
     /// <param name="service">公交服务，用来由编号查站名。</param>

@@ -270,7 +270,7 @@ internal static class AdminMenu
     /// <param name="service">公交服务。</param>
     private static void EditLine(TransitService service)
     {
-        Line? line = Ui.PickLine(service, "选择要修改的线路");
+        Line? line = Ui.PickLineByKeyword(service);
         if (line == null)
         {
             return;
@@ -334,7 +334,7 @@ internal static class AdminMenu
     /// <param name="service">公交服务。</param>
     private static void DeleteLine(TransitService service)
     {
-        Line? line = Ui.PickLine(service, "选择要删除的线路");
+        Line? line = Ui.PickLineByKeyword(service);
         if (line == null)
         {
             return;
