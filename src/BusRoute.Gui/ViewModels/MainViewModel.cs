@@ -71,6 +71,15 @@ public partial class MainViewModel : ViewModelBase
         };
         LineSuggester = SuggestLines;
         Account = new AccountViewModel(service, OnDataChanged);
+
+        // 退出登录或者不再是管理员：正在编辑的内容直接放弃。
+        Account.PropertyChanged += (sender, e) =>
+        {
+            if (e.PropertyName == nameof(AccountViewModel.IsAdmin) && !Account.IsAdmin)
+            {
+                StopEditor = null;
+            }
+        };
         StatusText = DataSummary();
     }
 
@@ -170,8 +179,79 @@ public partial class MainViewModel : ViewModelBase
 
     /// <summary>“站点”页当前显示的站点；还没选时为 null。</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(MapStop))]
+    [NotifyPropertyChangedFor(nameof(MapStop), nameof(ShowStopDetail))]
     public partial StopViewModel? StopDetail { get; set; }
+
+    /// <summary>正在新建或修改的站点（管理员）；没在编辑时为 null。编辑时“站点”页显示编辑区，代替站点详情。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowStopDetail))]
+    public partial StopEditorViewModel? StopEditor { get; set; }
+
+    /// <summary>“站点”页是否显示站点详情：选了站点，并且没在编辑。</summary>
+    public bool ShowStopDetail
+    {
+        get { return StopDetail != null && StopEditor == null; }
+    }
+
+    /// <summary>
+    /// 站点页上点“＋ 新建站点”：打开空的编辑区，位置要在地图上选。
+    /// </summary>
+    [RelayCommand]
+    private void NewStop()
+    {
+        OpenStopEditor(null, null);
+    }
+
+    /// <summary>
+    /// 地图右键菜单里点“在这里新建站点”：打开编辑区，位置就是右键的地方。
+    /// </summary>
+    /// <param name="latitude">纬度。</param>
+    /// <param name="longitude">经度。</param>
+    public void NewStopAt(double latitude, double longitude)
+    {
+        OpenStopEditor(null, new GeoPoint(latitude, longitude));
+    }
+
+    /// <summary>
+    /// 站点详情上点“✎ 编辑”：打开编辑区，改当前显示的站。
+    /// </summary>
+    [RelayCommand]
+    private void EditStop()
+    {
+        if (StopDetail != null)
+        {
+            OpenStopEditor(StopDetail.Stop, null);
+        }
+    }
+
+    /// <summary>
+    /// 打开站点编辑区，并切到“站点”页。保存或删除以后重新读数据库、刷新界面，再显示保存的那个站。
+    /// </summary>
+    /// <param name="stop">要修改的站；新建时为 null。</param>
+    /// <param name="location">新建时的初始位置；没有时为 null。</param>
+    private void OpenStopEditor(Stop? stop, GeoPoint? location)
+    {
+        StopEditor = new StopEditorViewModel(
+            _service,
+            stop,
+            location,
+            savedId =>
+            {
+                StopEditor = null;
+                _service.Reload();
+                OnDataChanged();
+                if (savedId >= 0)
+                {
+                    ShowStop(savedId);
+                }
+                else
+                {
+                    StopText = "";
+                }
+            },
+            () => StopEditor = null);
+        TabIndex = 2;
+    }
 
     /// <summary>地图上要突出显示的方案：只有在“路线”页时才有。</summary>
     public PlanViewModel? MapPlan

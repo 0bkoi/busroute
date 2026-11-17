@@ -73,6 +73,15 @@ public partial class MainWindow : Window
         // 在地图上右键：弹出菜单。
         Map.MapMenuRequested += ShowMapMenu;
 
+        // 编辑站点时在地图上选好了位置。
+        Map.LocationPicked += (latitude, longitude) =>
+        {
+            if (DataContext is MainViewModel viewModel)
+            {
+                viewModel.StopEditor?.PickLocation(latitude, longitude);
+            }
+        };
+
         // 在地图上点了一个站点：跳到“站点”页看它。
         Map.StopClicked += stopId =>
         {
@@ -250,6 +259,12 @@ public partial class MainWindow : Window
             // 点在空白处：以这个位置为起点或终点（先走到附近的站），也可以看看最近的站。
             menu.Items.Add(MenuEntry("从这里出发", () => viewModel.SetFromLocation(latitude, longitude)));
             menu.Items.Add(MenuEntry("到这里去", () => viewModel.SetToLocation(latitude, longitude)));
+
+            // 管理员：在这里新建一个站。
+            if (viewModel.Account.IsAdmin)
+            {
+                menu.Items.Add(MenuEntry("在这里新建站点", () => viewModel.NewStopAt(latitude, longitude)));
+            }
 
             Stop? nearest = viewModel.FindNearestStop(latitude, longitude, out double meters);
             if (nearest != null)

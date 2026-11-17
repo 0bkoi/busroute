@@ -71,6 +71,14 @@ public class MapView : Control
     public static readonly StyledProperty<IReadOnlyList<Rect>> GlassAreasProperty =
         AvaloniaProperty.Register<MapView, IReadOnlyList<Rect>>(nameof(GlassAreas), Array.Empty<Rect>());
 
+    /// <summary>是否在等用户在地图上点一个位置（比如给站点选位置）：这时鼠标是十字，点一下发出 <see cref="LocationPicked"/>。</summary>
+    public static readonly StyledProperty<bool> IsPickingLocationProperty =
+        AvaloniaProperty.Register<MapView, bool>(nameof(IsPickingLocation));
+
+    /// <summary>地图上要标出的一个位置（比如正在编辑的站点的位置）；没有时为 null。</summary>
+    public static readonly StyledProperty<GeoPoint?> MarkerLocationProperty =
+        AvaloniaProperty.Register<MapView, GeoPoint?>(nameof(MarkerLocation));
+
     /// <summary>线路和站点数据的版本：变了说明数据改过（导入、清空、编辑），要重新画全部线路。</summary>
     public static readonly StyledProperty<int> DataVersionProperty =
         AvaloniaProperty.Register<MapView, int>(nameof(DataVersion));
@@ -136,6 +144,12 @@ public class MapView : Control
     private static readonly IBrush OutlineBrush = new SolidColorBrush(Color.Parse("#0B1020"));
     private static readonly Typeface LabelTypeface = new Typeface(FontFamily.Default);
     private static readonly Cursor HandCursor = new Cursor(StandardCursorType.Hand);
+
+    /// <summary>选位置时的鼠标样子：十字。</summary>
+    private static readonly Cursor PickCursor = new Cursor(StandardCursorType.Cross);
+
+    /// <summary>标记位置（<see cref="MarkerLocation"/>）的颜色。</summary>
+    private static readonly Color MarkerColor = Color.Parse("#FFD54F");
 
     /// <summary>视野：比例、偏移和飞行动画。</summary>
     private readonly MapCamera _camera = new MapCamera();
@@ -231,6 +245,7 @@ public class MapView : Control
             HoveredLineProperty,
             PanelAreaProperty,
             GlassAreasProperty,
+            MarkerLocationProperty,
             SettingsProperty);
     }
 
@@ -303,6 +318,20 @@ public class MapView : Control
         set { SetValue(PanelAreaProperty, value); }
     }
 
+    /// <summary>是否在等用户在地图上点一个位置。</summary>
+    public bool IsPickingLocation
+    {
+        get { return GetValue(IsPickingLocationProperty); }
+        set { SetValue(IsPickingLocationProperty, value); }
+    }
+
+    /// <summary>地图上要标出的一个位置；没有时为 null。</summary>
+    public GeoPoint? MarkerLocation
+    {
+        get { return GetValue(MarkerLocationProperty); }
+        set { SetValue(MarkerLocationProperty, value); }
+    }
+
     /// <summary>线路和站点数据的版本。</summary>
     public int DataVersion
     {
@@ -324,8 +353,11 @@ public class MapView : Control
         set { SetValue(SettingsProperty, value); }
     }
 
-    /// <summary>用户在地图上左键点了一个站点时触发，参数是站点编号。</summary>
+    /// <summary>用户在地图上左键点了一个站点时触发，参数是站点编号。选位置时不触发。</summary>
     public event Action<int>? StopClicked;
+
+    /// <summary>选位置时（<see cref="IsPickingLocation"/>）用户在地图上点了一下，参数是纬度和经度（GCJ-02，和数据一致）。</summary>
+    public event Action<double, double>? LocationPicked;
 
     /// <summary>
     /// 用户在地图上点了右键时触发。参数依次是：点中的站点编号（没点中站点时是 -1），
@@ -427,7 +459,11 @@ public class MapView : Control
     {
         base.OnPropertyChanged(change);
 
-        if (change.Property == ServiceProperty || change.Property == DataVersionProperty)
+        if (change.Property == IsPickingLocationProperty)
+        {
+            Cursor = IsPickingLocation ? PickCursor : null;
+        }
+        else if (change.Property == ServiceProperty || change.Property == DataVersionProperty)
         {
             BuildNetwork();
             RebuildHighlight();
@@ -1157,7 +1193,7 @@ public class MapView : Control
             _camera.Set(_camera.Scale, _offsetAtDragStart + (e.GetPosition(this) - start));
             InvalidateVisual();
         }
-        else
+        else if (!IsPickingLocation)
         {
             Cursor = HitStop(e.GetPosition(this)) >= 0 ? HandCursor : null;
         }
@@ -1184,7 +1220,12 @@ public class MapView : Control
         _dragStart = null;
         e.Pointer.Capture(null);
 
-        if (isClick)
+        if (isClick && IsPickingLocation)
+        {
+            GeoPoint location = Unproject(_camera.ToWorld(cursor));
+            LocationPicked?.Invoke(location.Latitude, location.Longitude);
+        }
+        else if (isClick)
         {
             int stopId = HitStop(cursor);
             if (stopId >= 0)
@@ -1317,6 +1358,13 @@ public class MapView : Control
         else if (FocusStop != null)
         {
             DrawFocusStop(context, FocusStop.Stop, reveal);
+        }
+
+        // 正在编辑的站点的位置：一个黄色的圈（不写字，站名已经标在旁边了）。
+        if (MarkerLocation is GeoPoint marker)
+        {
+            double radius = Settings.KeyStopSize + 2;
+            context.DrawEllipse(null, new Pen(new SolidColorBrush(MarkerColor), 3), ToScreen(Project(marker.Latitude, marker.Longitude)), radius, radius);
         }
 
         Measure(4, ref start);

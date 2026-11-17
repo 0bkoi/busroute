@@ -236,6 +236,8 @@
                        FocusStop="{Binding MapStop}"
                        HoveredLine="{Binding HoveredLine}"
                        DataVersion="{Binding DataVersion}"
+                       IsPickingLocation="{Binding StopEditor.IsPickingLocation}"
+                       MarkerLocation="{Binding StopEditor.Location}"
                        Settings="{Binding Settings}" />
 
         <!-- 右下角：数据概况，以及底图的来源（使用这份底图的条件是标注来源） -->
@@ -578,10 +580,43 @@
                                                  PlaceholderText="站点，也可以直接在地图上点" />
                             </Border>
 
-                            <DockPanel Classes="page" Margin="4,14,4,0"
-                                       IsVisible="{Binding StopDetail, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                <TextBlock DockPanel.Dock="Top" Text="{Binding StopDetail.Name}" FontSize="20"
-                                           FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <!-- 管理员：新建站点。 -->
+                            <Button DockPanel.Dock="Top" Classes="link" Content="＋ 新建站点" Margin="4,8,0,0"
+                                    IsVisible="{Binding Account.IsAdmin}" Command="{Binding NewStopCommand}" />
+
+                            <!-- 管理员：新建或修改站点的编辑区，编辑时代替下面的站点详情。点“保存”才写进数据库。 -->
+                            <StackPanel DockPanel.Dock="Top" Margin="4,14,4,0" Spacing="10"
+                                        IsVisible="{Binding StopEditor, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <TextBlock Text="{Binding StopEditor.Title}" FontSize="20" FontWeight="SemiBold" />
+                                <TextBox Watermark="站名" Text="{Binding StopEditor.Name}" />
+                                <TextBlock Classes="hint" Text="{Binding StopEditor.LocationText}" />
+                                <ToggleButton Content="在地图上选位置" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                              IsChecked="{Binding StopEditor.IsPickingLocation}" />
+                                <TextBlock Classes="hint" Text="在地图上点一下新位置（可以先拖动、缩放地图）。"
+                                           IsVisible="{Binding StopEditor.IsPickingLocation}" />
+                                <TextBlock Classes="warning" Text="{Binding StopEditor.Message}"
+                                           IsVisible="{Binding StopEditor.Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                <Grid ColumnDefinitions="*,8,*">
+                                    <Button Classes="accent" Content="保存" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                            Command="{Binding StopEditor.SaveCommand}" />
+                                    <Button Grid.Column="2" Content="取消" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                            Command="{Binding StopEditor.CancelCommand}" />
+                                </Grid>
+                                <StackPanel Spacing="4" Margin="0,12,0,0" IsVisible="{Binding StopEditor.IsExisting}">
+                                    <Button Classes="link" Content="{Binding StopEditor.DeleteText}" Foreground="#FF8A65"
+                                            Command="{Binding StopEditor.DeleteCommand}" />
+                                    <TextBlock Classes="hint" Text="{Binding StopEditor.DeleteNote}" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <DockPanel Classes="page" Margin="4,14,4,0" IsVisible="{Binding ShowStopDetail}">
+                                <!-- 站名，管理员在右边多一个“编辑”。 -->
+                                <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="{Binding StopDetail.Name}" FontSize="20"
+                                               FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <Button Grid.Column="1" Classes="link" Content="✎ 编辑" VerticalAlignment="Center"
+                                            IsVisible="{Binding Account.IsAdmin}" Command="{Binding EditStopCommand}" />
+                                </Grid>
                                 <TextBlock DockPanel.Dock="Top" Text="{Binding StopDetail.SummaryText}" Foreground="#8892AB"
                                            FontSize="12" Margin="0,2,0,0" />
 
