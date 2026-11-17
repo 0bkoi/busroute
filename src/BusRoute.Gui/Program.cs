@@ -15,11 +15,50 @@ sealed class Program
 
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
+    {
+        AppBuilder builder = AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .With(X11Options())
 #if DEBUG
             .WithDeveloperTools()
 #endif
             .WithInterFont()
             .LogToTrace();
+
+        // BUSROUTE_RENDER=wayland：在 Wayland 桌面上直接用框架的 Wayland 后端（12.1 起有，还是实验性的），
+        // 不经过 XWayland；用不了时自动退回 X11。
+        if (OperatingSystem.IsLinux() && RenderChoice() == "wayland")
+        {
+            builder = builder.UseWaylandWithFallback();
+        }
+
+        return builder;
+    }
+
+    /// <summary>
+    /// 环境变量 BUSROUTE_RENDER 的值（小写）；没设置时是空字符串。
+    /// </summary>
+    /// <returns>选择的画图方式。</returns>
+    private static string RenderChoice()
+    {
+        return Environment.GetEnvironmentVariable("BUSROUTE_RENDER")?.ToLowerInvariant() ?? "";
+    }
+
+    /// <summary>
+    /// Linux（X11）上用什么画图。默认和框架一样：先试 GLX（OpenGL），不行就用处理器画。
+    /// 设置环境变量 BUSROUTE_RENDER 可以换一种先试，用来比较哪种在这台机器上更流畅：
+    /// glx、egl、vulkan、software（处理器）；wayland 见 <see cref="BuildAvaloniaApp"/>。在 Windows 和 macOS 上不起作用。
+    /// </summary>
+    /// <returns>X11 的选项。</returns>
+    private static X11PlatformOptions X11Options()
+    {
+        X11RenderingMode first = RenderChoice() switch
+        {
+            "egl" => X11RenderingMode.Egl,
+            "vulkan" => X11RenderingMode.Vulkan,
+            "software" => X11RenderingMode.Software,
+            _ => X11RenderingMode.Glx,
+        };
+        return new X11PlatformOptions { RenderingMode = new[] { first, X11RenderingMode.Software } };
+    }
 }
