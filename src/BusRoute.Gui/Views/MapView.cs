@@ -11,6 +11,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Rendering;
 
+using AvaloniaKit.Diagnostics;
 using AvaloniaKit.Effects;
 using AvaloniaKit.Map;
 
@@ -483,7 +484,7 @@ public class MapView : Control
             parts.Add(TimingNames[i] + " " + _timings[i].ToString("0.0", CultureInfo.InvariantCulture));
         }
 
-        string text = "地图准备 " + total.ToString("0.0", CultureInfo.InvariantCulture) + " ms：" + string.Join(" · ", parts);
+        string text = "渲染：" + RenderBackendProbe.Description + " · 地图准备 " + total.ToString("0.0", CultureInfo.InvariantCulture) + " ms：" + string.Join(" · ", parts);
         FormattedText formatted = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, LabelTypeface, 12, Brushes.White);
         Point origin = new Point(PanelArea.Right + 12, Bounds.Height - formatted.Height - 10);
         context.FillRectangle(LabelBackBrush, new Rect(origin, new Size(formatted.Width, formatted.Height)).Inflate(4));
@@ -1279,6 +1280,7 @@ public class MapView : Control
         Measure(4, ref start);
         if (Settings.ShowDiagnostics)
         {
+            context.Custom(new RenderBackendProbe());
             DrawTimings(context);
         }
 
