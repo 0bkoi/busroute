@@ -24,6 +24,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 把南京公交数据文件复制到程序旁边的 data 目录，第一次运行时自动导入。 -->
+    <Content Include="..\..\data\nanjing-amap.json" Link="data\nanjing-amap.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\data\nanjing-amap.json')" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\BusRoute.Core\BusRoute.Core.csproj" />
   </ItemGroup>
 </Project>
