@@ -533,7 +533,8 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
 
-        List<PlanOption> options = _service.PlanAll(from.Endpoint, to.Endpoint, Query.ToRouteOptions());
+        RouteOptions query = Query.ToRouteOptions();
+        List<PlanOption> options = _service.PlanAll(from.Endpoint, to.Endpoint, query);
         if (options.Count == 0 && (NoStopNearby(from, "起点") || NoStopNearby(to, "终点")))
         {
             return;
@@ -559,7 +560,7 @@ public partial class MainViewModel : ViewModelBase
 
         foreach (PlanOption option in options)
         {
-            Plans.Add(new PlanViewModel(_service, option, from, to));
+            Plans.Add(new PlanViewModel(_service, option, from, to, query));
         }
 
         SelectedPlan = Plans[0];

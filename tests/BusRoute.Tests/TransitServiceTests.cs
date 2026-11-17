@@ -164,6 +164,24 @@ public sealed class TransitServiceTests : IDisposable
     }
 
     [Fact]
+    public void PlanOptionRemembersFirstStrategyAndTraceReachesDestination()
+    {
+        // 标签里第一个策略就是方案记下的策略；按它回放搜索，最后搜到的站是终点。
+        string[] names = { "时间最短", "换乘最少", "站数最少" };
+        Strategy[] strategies = { Strategy.ShortestTime, Strategy.FewestTransfers, Strategy.FewestStops };
+        int from = Id("南邮仙林校区");
+        int to = Id("南京南站");
+        foreach (PlanOption option in _service.PlanAll(from, to))
+        {
+            Assert.Equal(strategies[Array.IndexOf(names, option.Label.Split(" / ")[0])], option.Strategy);
+
+            List<SettledStop> order = _service.TraceSearch(Endpoint.AtStop(from), Endpoint.AtStop(to), new RouteOptions(option.Strategy));
+            Assert.Equal(from, order[0].StopId);
+            Assert.Equal(to, order[^1].StopId);
+        }
+    }
+
+    [Fact]
     public void PlanAllReturnsEmptyWhenUnreachable()
     {
         int island = _db.AddStop("孤岛站", 0, 0);

@@ -109,6 +109,9 @@ public class MapView : Control
     /// <summary>终点标记的颜色，和输入卡里终点前面的圆点一样。</summary>
     private static readonly Color DestinationColor = Color.Parse("#FF8A65");
 
+    /// <summary>搜索过程里“波前”（最新搜到的一批站）的颜色：亮黄色，和白色的地铁站区分开。</summary>
+    private static readonly IBrush FrontBrush = new SolidColorBrush(Color.Parse("#FFE082"));
+
     private static readonly IBrush BackgroundBrush = new SolidColorBrush(Color.Parse("#0B1020"));
     private static readonly Color NetworkColor = Color.Parse("#B34C6FB5");
     private static readonly Color DimNetworkColor = Color.Parse("#593A5488");
@@ -171,6 +174,9 @@ public class MapView : Control
 
     /// <summary>“画线”动画开始的时刻（秒）。初始值是很久以前，表示动画早就结束了。</summary>
     private double _revealStart = -1000;
+
+    /// <summary>“搜索过程”动画开始的时刻（秒）。它放完了才开始画线。</summary>
+    private double _searchStart = -1000;
 
     /// <summary>在这个时刻（秒）之前，每一帧都整个重画（见 <see cref="KeepFresh"/>）。</summary>
     private double _freshUntil;
@@ -922,6 +928,40 @@ public class MapView : Control
     }
 
     /// <summary>
+    /// 搜索过程动画要放多少秒：没有方案、关了回放或者关了动画时是 0。
+    /// </summary>
+    /// <returns>秒数。</returns>
+    private double SearchSeconds()
+    {
+        if (Plan == null || !Settings.ShowSearch || !Settings.Animate)
+        {
+            return 0;
+        }
+
+        return Settings.SearchSeconds / Math.Max(Settings.AnimationSpeed, 0.1);
+    }
+
+    /// <summary>
+    /// 搜索过程动画的进度：0 是还没开始，1 是已经搜到终点。
+    /// </summary>
+    /// <returns>0 到 1 之间的进度。</returns>
+    private double SearchProgress()
+    {
+        if (!Settings.Animate)
+        {
+            return 1;
+        }
+
+        if (_revealPending)
+        {
+            return 0;
+        }
+
+        double seconds = SearchSeconds();
+        return seconds <= 0 ? 1 : Math.Clamp((_camera.Now - _searchStart) / seconds, 0, 1);
+    }
+
+    /// <summary>
     /// 向框架申请“下一次刷新屏幕前叫我一声”。动画就是靠它一帧一帧往前走的。
     /// </summary>
     private void RequestFrame()
@@ -937,6 +977,7 @@ public class MapView : Control
             // 控件还没显示出来，没法做动画：当作画线动画已经结束。
             _revealPending = false;
             _revealStart = -1000;
+            _searchStart = -1000;
             return;
         }
 
@@ -953,11 +994,12 @@ public class MapView : Control
         _frameRequested = false;
         bool flying = _camera.Advance();
 
-        // 视野到位了，开始画线。
+        // 视野到位了：先放搜索过程，放完再开始画线。
         if (!flying && _revealPending)
         {
             _revealPending = false;
-            _revealStart = _camera.Now;
+            _searchStart = _camera.Now;
+            _revealStart = _camera.Now + SearchSeconds();
         }
 
         InvalidateVisual();
@@ -1141,6 +1183,13 @@ public class MapView : Control
         DrawStops(context);
 
         double reveal = RevealProgress();
+        if (Plan != null && Settings.ShowSearch)
+        {
+            // 搜到过的范围：放的时候全亮，画路线的同时慢慢淡到“播完后保留”的程度。
+            double fade = 1 + ((Math.Clamp(Settings.SearchRemain, 0, 1) - 1) * reveal);
+            DrawSearch(context, Plan.SearchOrder, SearchProgress(), fade);
+        }
+
         if (Plan != null)
         {
             DrawPlan(context, Plan.Itinerary, reveal);
@@ -1234,6 +1283,105 @@ public class MapView : Control
                 DrawLabel(context, stop.Name, ToScreen(_stopPositions[stop.Id]), LabelBrush, Settings.LabelSize, usedAreas, true);
             }
         }
+    }
+
+    /// <summary>
+    /// 画最短路算法的搜索过程（“水漫”）：站按被搜到的先后，从起点的蓝色渐变到终点的橙色；
+    /// 每个站和它是从哪个站搜过来的之间连一条细线，合起来就是搜索树；最新搜到的一批站画得大一些，就是正在往外漫的“波前”。
+    /// <para>
+    /// 为了快，同一种颜色的点和线各合成一个图形，一次画完：几千个站也只有十几次绘制。
+    /// 点是用“长度几乎为 0、两端是圆头的线段”画的，这样点和线可以放进同一种图形里。
+    /// </para>
+    /// </summary>
+    /// <param name="context">画图工具。</param>
+    /// <param name="order">按被搜到的先后排好的站。</param>
+    /// <param name="progress">进度，0 到 1。</param>
+    /// <param name="opacity">整体的不透明度。</param>
+    private void DrawSearch(DrawingContext context, List<SettledStop> order, double progress, double opacity)
+    {
+        int shown = (int)Math.Ceiling(progress * order.Count);
+        if (shown == 0 || opacity <= 0)
+        {
+            return;
+        }
+
+        // 颜色分成几档，每档一个图形。
+        const int Bands = 12;
+        StreamGeometry[] dots = new StreamGeometry[Bands];
+        StreamGeometry[] links = new StreamGeometry[Bands];
+        StreamGeometryContext[] dotContexts = new StreamGeometryContext[Bands];
+        StreamGeometryContext[] linkContexts = new StreamGeometryContext[Bands];
+        for (int b = 0; b < Bands; b++)
+        {
+            dots[b] = new StreamGeometry();
+            links[b] = new StreamGeometry();
+            dotContexts[b] = dots[b].Open();
+            linkContexts[b] = links[b].Open();
+        }
+
+        // 波前：正在放的时候，最新搜到的一批站（占总数的 4%，至少 10 个）。
+        int frontStart = progress < 1 ? Math.Max(0, shown - Math.Max(10, order.Count / 25)) : shown;
+        StreamGeometry front = new StreamGeometry();
+        using (StreamGeometryContext frontContext = front.Open())
+        {
+            for (int i = 0; i < shown; i++)
+            {
+                if (!_stopPositions.TryGetValue(order[i].StopId, out Point world))
+                {
+                    continue;
+                }
+
+                Point point = ToScreen(world);
+                int band = i * Bands / order.Count;
+                dotContexts[band].BeginFigure(point, false);
+                dotContexts[band].LineTo(point + new Point(0.01, 0));
+                dotContexts[band].EndFigure(false);
+
+                if (_stopPositions.TryGetValue(order[i].FromStopId, out Point fromWorld))
+                {
+                    linkContexts[band].BeginFigure(ToScreen(fromWorld), false);
+                    linkContexts[band].LineTo(point);
+                    linkContexts[band].EndFigure(false);
+                }
+
+                if (i >= frontStart)
+                {
+                    frontContext.BeginFigure(point, false);
+                    frontContext.LineTo(point + new Point(0.01, 0));
+                    frontContext.EndFigure(false);
+                }
+            }
+        }
+
+        double dotSize = Math.Max(Settings.StopDotSize * 2, 3);
+        using (context.PushOpacity(opacity))
+        {
+            for (int b = 0; b < Bands; b++)
+            {
+                dotContexts[b].Dispose();
+                linkContexts[b].Dispose();
+                Color color = Blend(OriginColor, DestinationColor, (double)b / (Bands - 1));
+                context.DrawGeometry(null, new Pen(new SolidColorBrush(color, 0.45), 1.2), links[b]);
+                context.DrawGeometry(null, new Pen(new SolidColorBrush(color), dotSize, lineCap: PenLineCap.Round), dots[b]);
+            }
+
+            context.DrawGeometry(null, new Pen(FrontBrush, dotSize + 3, lineCap: PenLineCap.Round), front);
+        }
+    }
+
+    /// <summary>
+    /// 两种颜色按比例混合。
+    /// </summary>
+    /// <param name="a">比例为 0 时的颜色。</param>
+    /// <param name="b">比例为 1 时的颜色。</param>
+    /// <param name="t">比例，0 到 1。</param>
+    /// <returns>混合后的颜色。</returns>
+    private static Color Blend(Color a, Color b, double t)
+    {
+        return Color.FromRgb(
+            (byte)(a.R + ((b.R - a.R) * t)),
+            (byte)(a.G + ((b.G - a.G) * t)),
+            (byte)(a.B + ((b.B - a.B) * t)));
     }
 
     /// <summary>

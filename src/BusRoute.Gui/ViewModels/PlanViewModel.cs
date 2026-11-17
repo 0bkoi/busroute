@@ -12,6 +12,15 @@ namespace BusRoute.Gui.ViewModels;
 /// </summary>
 public class PlanViewModel
 {
+    /// <summary>公交服务，回放搜索过程时用它重新搜一次。</summary>
+    private readonly TransitService _service;
+
+    /// <summary>算出这个方案时用的查询条件。</summary>
+    private readonly RouteOptions _searchOptions;
+
+    /// <summary>搜索过程，第一次用到时才算。</summary>
+    private List<SettledStop>? _searchOrder;
+
     /// <summary>
     /// 由一个待选方案生成显示内容。
     /// </summary>
@@ -19,8 +28,11 @@ public class PlanViewModel
     /// <param name="option">待选方案。</param>
     /// <param name="from">起点。</param>
     /// <param name="to">终点。</param>
-    public PlanViewModel(TransitService service, PlanOption option, Place from, Place to)
+    /// <param name="query">查询条件（策略不用管，按算出这个方案的策略来）。回放搜索过程时用。</param>
+    public PlanViewModel(TransitService service, PlanOption option, Place from, Place to, RouteOptions query)
     {
+        _service = service;
+        _searchOptions = query with { Strategy = option.Strategy };
         Itinerary = option.Itinerary;
         From = from;
         To = to;
@@ -112,6 +124,15 @@ public class PlanViewModel
 
     /// <summary>“到达哪里”那一行的文字。</summary>
     public string DestinationText { get; }
+
+    /// <summary>
+    /// 算出这个方案的搜索过程：各个站按被搜到的先后排好，地图上用来播放“水漫”动画。
+    /// 第一次用到时按同样的条件重新搜一次（几十毫秒），之后直接用。
+    /// </summary>
+    public List<SettledStop> SearchOrder
+    {
+        get { return _searchOrder ??= _service.TraceSearch(From.Endpoint, To.Endpoint, _searchOptions); }
+    }
 
     /// <summary>Core 算出的乘车方案，地图画路线时用它。</summary>
     public Itinerary Itinerary { get; }

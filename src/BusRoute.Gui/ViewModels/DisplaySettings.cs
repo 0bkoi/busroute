@@ -111,6 +111,23 @@ public partial class DisplaySettings : ViewModelBase
     [Setting("路线", "换乘站字号", Min = 10, Max = 18, Step = 1)]
     public partial double KeyLabelSize { get; set; } = 13;
 
+    // ---------------- 搜索过程
+
+    /// <summary>显示路线前，是否先在地图上回放最短路算法的搜索过程（从起点像水一样漫开，漫到终点为止）。</summary>
+    [ObservableProperty]
+    [Setting("搜索过程", "回放搜索过程", Tip = "显示路线前，先播放算法从起点一站一站往外搜、直到搜到终点的过程")]
+    public partial bool ShowSearch { get; set; } = true;
+
+    /// <summary>回放搜索过程用多少秒（再按动画速度缩放）。</summary>
+    [ObservableProperty]
+    [Setting("搜索过程", "时长", Min = 0.5, Max = 5, Step = 0.5, Format = "0.0", Unit = "秒", EnabledBy = nameof(ShowSearch))]
+    public partial double SearchSeconds { get; set; } = 1.5;
+
+    /// <summary>播放完以后，搜到过的站还留多明显，0 是不留。</summary>
+    [ObservableProperty]
+    [Setting("搜索过程", "播完后保留", Min = 0, Max = 1, Format = "0%", EnabledBy = nameof(ShowSearch), Tip = "路线画出来以后，搜到过的范围还留多明显；拉到最左就不留")]
+    public partial double SearchRemain { get; set; } = 0.35;
+
     // ---------------- 面板
 
     /// <summary>面板底色的不透明度，0 到 1。越小越透，越大字越清楚。</summary>

@@ -255,7 +255,7 @@ public class TransitService
             {
                 if (IsSamePlan(result[k].Itinerary, plan))
                 {
-                    result[k] = new PlanOption(result[k].Label + " / " + names[i], result[k].Itinerary);
+                    result[k] = new PlanOption(result[k].Label + " / " + names[i], result[k].Itinerary, result[k].Strategy);
                     merged = true;
                     break;
                 }
@@ -263,7 +263,7 @@ public class TransitService
 
             if (!merged)
             {
-                result.Add(new PlanOption(names[i], plan));
+                result.Add(new PlanOption(names[i], plan, strategies[i]));
             }
         }
 
