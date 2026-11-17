@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -112,6 +113,9 @@ public class MapView : Control
     /// <summary>终点标记的颜色，和输入卡里终点前面的圆点一样。</summary>
     private static readonly Color DestinationColor = Color.Parse("#FF8A65");
 
+    /// <summary>搜索范围里每个站周围那块圆的半径（米）：连起来就是“被水淹过”的区域。</summary>
+    private const double SearchAreaMeters = 300;
+
     /// <summary>搜索过程里“波前”（最新搜到的一批站）的颜色：亮黄色，和白色的地铁站区分开。</summary>
     private static readonly IBrush FrontBrush = new SolidColorBrush(Color.Parse("#FFE082"));
 
@@ -184,6 +188,15 @@ public class MapView : Control
     /// <summary>地图各部分每帧在界面线程上花的毫秒数（取最近若干帧的平滑值），显示帧率和耗时时用。</summary>
     private readonly double[] _timings = new double[TimingNames.Length];
 
+    /// <summary>播完以后的搜索范围：画好一次存成图，拖动地图时只贴图。</summary>
+    private readonly VectorLayer _searchLayer;
+
+    /// <summary><see cref="_searchLayer"/> 现在画的是哪个方案的搜索范围。</summary>
+    private PlanViewModel? _searchLayerPlan;
+
+    /// <summary><see cref="_searchLayer"/> 现在用的圆点直径。</summary>
+    private double _searchLayerDotSize;
+
     /// <summary>“搜索过程”动画开始的时刻（秒）。它放完了才开始画线。</summary>
     private double _searchStart = -1000;
 
@@ -230,6 +243,7 @@ public class MapView : Control
             ?? Path.Combine(AppContext.BaseDirectory, "tiles");
         _tiles = new TileLayer(Basemap, tileCache, UserAgent, InvalidateVisual);
         _network = new PolylineLayer(InvalidateVisual);
+        _searchLayer = new VectorLayer(InvalidateVisual);
         Settings.PropertyChanged += OnSettingsChanged;
     }
 
@@ -1258,9 +1272,20 @@ public class MapView : Control
         double reveal = RevealProgress();
         if (Plan != null && Settings.ShowSearch)
         {
-            // 搜到过的范围：放的时候全亮，画路线的同时慢慢淡到“播完后保留”的程度。
-            double fade = 1 + ((Math.Clamp(Settings.SearchRemain, 0, 1) - 1) * reveal);
-            DrawSearch(context, Plan.SearchOrder, SearchProgress(), fade);
+            // 播放中一帧一帧地画；同时让缓存图层在后台提前画好（不透明度 0），播完直接换上。
+            // 播完以后：画路线的同时慢慢淡到“播完后保留”的程度，淡到 0 就不画了。
+            UpdateSearchLayer(Plan);
+            double progress = SearchProgress();
+            double fade = progress < 1 ? 0 : 1 + ((Math.Clamp(Settings.SearchRemain, 0, 1) - 1) * reveal);
+            if (progress < 1 || fade > 0)
+            {
+                _searchLayer.Draw(context, Bounds.Size, _camera.Scale, _camera.Offset, fade, renderScaling);
+            }
+
+            if (progress < 1)
+            {
+                DrawSearchPlaying(context, Plan.SearchOrder, progress);
+            }
         }
 
         Measure(3, ref start);
@@ -1367,32 +1392,56 @@ public class MapView : Control
     }
 
     /// <summary>
-    /// 画最短路算法的搜索过程（“水漫”）：站按被搜到的先后，从起点的蓝色渐变到终点的橙色；
-    /// 每个站和它是从哪个站搜过来的之间连一条细线，合起来就是搜索树；最新搜到的一批站画得大一些，就是正在往外漫的“波前”。
+    /// 搜索过程的颜色分成几档：按被搜到的先后，从起点的蓝色渐变到终点的橙色。
+    /// </summary>
+    private const int SearchBands = 12;
+
+    /// <summary>
+    /// 搜索过程里，第 i 个被搜到的站属于哪一档颜色。
+    /// </summary>
+    /// <param name="i">第几个被搜到的。</param>
+    /// <param name="count">一共搜到几个站。</param>
+    /// <returns>档号，0 到 <see cref="SearchBands"/> − 1。</returns>
+    private static int SearchBand(int i, int count)
+    {
+        return i * SearchBands / count;
+    }
+
+    /// <summary>
+    /// 某一档的颜色。
+    /// </summary>
+    /// <param name="band">档号。</param>
+    /// <returns>颜色。</returns>
+    private static Color SearchColor(int band)
+    {
+        return Blend(OriginColor, DestinationColor, (double)band / (SearchBands - 1));
+    }
+
+    /// <summary>
+    /// 播放中的搜索过程（“水漫”）：每一帧按进度画出已经搜到的站。
+    /// 每个站和它是从哪个站坐车过来的之间连一条细线，合起来就是搜索树（走路过来的不连，否则一个站周围连成一圈“星星”，很乱）；
+    /// 最新搜到的一批站画成黄色的大点，就是正在往外漫的“波前”。
     /// <para>
-    /// 为了快，同一种颜色的点和线各合成一个图形，一次画完：几千个站也只有十几次绘制。
-    /// 点是用“长度几乎为 0、两端是圆头的线段”画的，这样点和线可以放进同一种图形里。
+    /// 只在播放的那一两秒里这样一帧一帧地画；播完以后换成缓存图层（<see cref="UpdateSearchLayer"/>），拖动地图时不用再重画。
+    /// 同一种颜色的点和线各合成一个图形，几千个站也只有几十次绘制。
     /// </para>
     /// </summary>
     /// <param name="context">画图工具。</param>
     /// <param name="order">按被搜到的先后排好的站。</param>
     /// <param name="progress">进度，0 到 1。</param>
-    /// <param name="opacity">整体的不透明度。</param>
-    private void DrawSearch(DrawingContext context, List<SettledStop> order, double progress, double opacity)
+    private void DrawSearchPlaying(DrawingContext context, List<SettledStop> order, double progress)
     {
         int shown = (int)Math.Ceiling(progress * order.Count);
-        if (shown == 0 || opacity <= 0)
+        if (shown == 0)
         {
             return;
         }
 
-        // 颜色分成几档，每档一个图形。
-        const int Bands = 12;
-        StreamGeometry[] dots = new StreamGeometry[Bands];
-        StreamGeometry[] links = new StreamGeometry[Bands];
-        StreamGeometryContext[] dotContexts = new StreamGeometryContext[Bands];
-        StreamGeometryContext[] linkContexts = new StreamGeometryContext[Bands];
-        for (int b = 0; b < Bands; b++)
+        StreamGeometry[] dots = new StreamGeometry[SearchBands];
+        StreamGeometry[] links = new StreamGeometry[SearchBands];
+        StreamGeometryContext[] dotContexts = new StreamGeometryContext[SearchBands];
+        StreamGeometryContext[] linkContexts = new StreamGeometryContext[SearchBands];
+        for (int b = 0; b < SearchBands; b++)
         {
             dots[b] = new StreamGeometry();
             links[b] = new StreamGeometry();
@@ -1400,8 +1449,8 @@ public class MapView : Control
             linkContexts[b] = links[b].Open();
         }
 
-        // 波前：正在放的时候，最新搜到的一批站（占总数的 4%，至少 10 个）。
-        int frontStart = progress < 1 ? Math.Max(0, shown - Math.Max(10, order.Count / 25)) : shown;
+        // 波前：最新搜到的一批站（占总数的 4%，至少 10 个）。
+        int frontStart = Math.Max(0, shown - Math.Max(10, order.Count / 25));
         StreamGeometry front = new StreamGeometry();
         using (StreamGeometryContext frontContext = front.Open())
         {
@@ -1412,13 +1461,14 @@ public class MapView : Control
                     continue;
                 }
 
+                // 点是长度为 0 的线段，用圆头描边画出来；这样点和线可以放进同一种图形里。
                 Point point = ToScreen(world);
-                int band = i * Bands / order.Count;
+                int band = SearchBand(i, order.Count);
                 dotContexts[band].BeginFigure(point, false);
                 dotContexts[band].LineTo(point + new Point(0.01, 0));
                 dotContexts[band].EndFigure(false);
 
-                if (_stopPositions.TryGetValue(order[i].FromStopId, out Point fromWorld))
+                if (!order[i].Walked && _stopPositions.TryGetValue(order[i].FromStopId, out Point fromWorld))
                 {
                     linkContexts[band].BeginFigure(ToScreen(fromWorld), false);
                     linkContexts[band].LineTo(point);
@@ -1434,20 +1484,74 @@ public class MapView : Control
             }
         }
 
-        double dotSize = Math.Max(Settings.StopDotSize * 2, 3);
-        using (context.PushOpacity(opacity))
+        double dotSize = SearchDotSize();
+        for (int b = 0; b < SearchBands; b++)
         {
-            for (int b = 0; b < Bands; b++)
+            dotContexts[b].Dispose();
+            linkContexts[b].Dispose();
+            Color color = SearchColor(b);
+            context.DrawGeometry(null, new Pen(new SolidColorBrush(color, 0.6), 1.5), links[b]);
+            context.DrawGeometry(null, new Pen(new SolidColorBrush(color), dotSize, lineCap: PenLineCap.Round), dots[b]);
+        }
+
+        context.DrawGeometry(null, new Pen(FrontBrush, dotSize + 3, lineCap: PenLineCap.Round), front);
+    }
+
+    /// <summary>
+    /// 搜索过程里站点圆点的直径（像素）。
+    /// </summary>
+    /// <returns>直径。</returns>
+    private double SearchDotSize()
+    {
+        return Math.Max(Settings.StopDotSize * 2, 3);
+    }
+
+    /// <summary>
+    /// 播完以后的搜索范围，放进缓存图层：每个搜到的站周围一块半透明的圆，连起来就是“被水淹过”的区域，
+    /// 再加上坐车的搜索树和站点圆点。方案或者圆点大小变了才重新生成。
+    /// </summary>
+    /// <param name="plan">当前方案。</param>
+    private void UpdateSearchLayer(PlanViewModel plan)
+    {
+        double dotSize = SearchDotSize();
+        if (ReferenceEquals(_searchLayerPlan, plan) && _searchLayerDotSize == dotSize)
+        {
+            return;
+        }
+
+        _searchLayerPlan = plan;
+        _searchLayerDotSize = dotSize;
+        List<SettledStop> order = plan.SearchOrder;
+        double radius = SearchAreaMeters / ToMeters(1);
+        List<VectorShape> areas = new List<VectorShape>();
+        List<VectorShape> links = new List<VectorShape>();
+        List<VectorShape> dots = new List<VectorShape>();
+        for (int b = 0; b < SearchBands; b++)
+        {
+            List<Point> points = new List<Point>();
+            List<(Point From, Point To)> segments = new List<(Point From, Point To)>();
+            for (int i = 0; i < order.Count; i++)
             {
-                dotContexts[b].Dispose();
-                linkContexts[b].Dispose();
-                Color color = Blend(OriginColor, DestinationColor, (double)b / (Bands - 1));
-                context.DrawGeometry(null, new Pen(new SolidColorBrush(color, 0.45), 1.2), links[b]);
-                context.DrawGeometry(null, new Pen(new SolidColorBrush(color), dotSize, lineCap: PenLineCap.Round), dots[b]);
+                if (SearchBand(i, order.Count) != b || !_stopPositions.TryGetValue(order[i].StopId, out Point world))
+                {
+                    continue;
+                }
+
+                points.Add(world);
+                if (!order[i].Walked && _stopPositions.TryGetValue(order[i].FromStopId, out Point from))
+                {
+                    segments.Add((from, world));
+                }
             }
 
-            context.DrawGeometry(null, new Pen(FrontBrush, dotSize + 3, lineCap: PenLineCap.Round), front);
+            Color color = SearchColor(b);
+            areas.Add(VectorShape.Circles(points, radius, Color.FromArgb(0x30, color.R, color.G, color.B)));
+            links.Add(VectorShape.Segments(segments, Color.FromArgb(0x99, color.R, color.G, color.B), 1.5));
+            dots.Add(VectorShape.Dots(points, color, dotSize));
         }
+
+        // 先画面，再画线，最后画点。
+        _searchLayer.SetShapes(areas.Concat(links).Concat(dots).ToList());
     }
 
     /// <summary>

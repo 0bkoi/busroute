@@ -41,14 +41,19 @@ public sealed class SearchTrace
             }
 
             // 沿着前一个节点往回找，找到第一个不在本站的节点，它所在的站就是“从哪个站过来的”。
+            // entry 是本站里紧接在它后面的那个节点，也就是进入本站的那条边的终点。
+            int entry = item.Node;
             int from = item.Previous;
             while (from != -1 && graph.GetStopId(from) == stopId)
             {
+                entry = from;
                 from = previous[from];
             }
 
+            // 两个站点节点之间只有步行边（上车边是从站点节点连到下一站的线路节点），所以两头都是站点节点就是走过来的。
             int fromStopId = from == -1 ? -1 : graph.GetStopId(from);
-            stops.Add(new SettledStop(stopId, item.Cost, fromStopId));
+            bool walked = from != -1 && !graph.IsLineNode(from) && !graph.IsLineNode(entry);
+            stops.Add(new SettledStop(stopId, item.Cost, fromStopId, walked));
         }
 
         return stops;
@@ -80,4 +85,5 @@ public readonly record struct SettledNode(int Node, long Cost, int Previous);
 /// <param name="StopId">站点编号。</param>
 /// <param name="Cost">第一次到达这个站的代价。</param>
 /// <param name="FromStopId">是从哪个站过来的；起点附近的站是 -1。</param>
-public readonly record struct SettledStop(int StopId, long Cost, int FromStopId);
+/// <param name="Walked">是不是从 <paramref name="FromStopId"/> 走过来的；false 表示坐车过来的（或者是起点附近的站）。</param>
+public readonly record struct SettledStop(int StopId, long Cost, int FromStopId, bool Walked = false);

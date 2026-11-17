@@ -116,4 +116,39 @@ public class SearchTraceTests
 
         Assert.True(order.IndexOf(7) < order.IndexOf(2));
     }
+
+    /// <summary>站 3 离站 2 只有一百多米、没有车连着，只能走过去；站 2 是坐车到的。</summary>
+    [Fact]
+    public void WalkedStopsAreMarked()
+    {
+        Line[] lines = new Line[]
+        {
+            new Line(1, "甲线", "06:00", "22:00", new int[] { 1, 2 }, new int[] { 5 }),
+            new Line(2, "乙线", "06:00", "22:00", new int[] { 3, 4 }, new int[] { 5 }),
+        };
+        Stop[] stops = new Stop[]
+        {
+            new Stop(1, "一", 32.000, 118.000),
+            new Stop(2, "二", 32.010, 118.000),
+            new Stop(3, "三", 32.011, 118.000),
+            new Stop(4, "四", 32.020, 118.000),
+        };
+        TransitGraph graph = new TransitGraph(lines, new StoredTravelTime(5), stops);
+        RouteOptions options = new RouteOptions();
+        SearchTrace trace = new SearchTrace();
+        PathFinder.FindPath(
+            graph,
+            graph.StartLinks(Endpoint.AtStop(1), options.MaxWalkMeters),
+            graph.EndLinks(Endpoint.AtStop(4), options.MaxWalkMeters),
+            options,
+            trace);
+        Dictionary<int, SettledStop> byId = trace.ToStops(graph).ToDictionary(stop => stop.StopId);
+
+        Assert.False(byId[1].Walked);
+        Assert.False(byId[2].Walked);
+        Assert.True(byId[3].Walked);
+        Assert.Equal(2, byId[3].FromStopId);
+        Assert.False(byId[4].Walked);
+        Assert.Equal(3, byId[4].FromStopId);
+    }
 }
