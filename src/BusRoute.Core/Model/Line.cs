@@ -15,7 +15,8 @@ public class Line
     /// <param name="stopIds">依次经过的站点编号，至少两站。</param>
     /// <param name="minutesToNext">相邻两站之间的预估分钟数，长度比站点数少一。</param>
     /// <param name="path">线路沿道路走过的形状，只用来画图；没有时可以不给。</param>
-    /// <exception cref="ArgumentException">站点不足两个、时间个数不对或时间不是正数时抛出。</exception>
+    /// <param name="stopPoints">这条线路在每一站实际停靠的站台位置，和站点一一对应；没有时可以不给。</param>
+    /// <exception cref="ArgumentException">站点不足两个、时间个数不对、时间不是正数，或站台位置个数和站点数不同时抛出。</exception>
     public Line(
         int id,
         string name,
@@ -23,7 +24,8 @@ public class Line
         string lastBus,
         int[] stopIds,
         int[] minutesToNext,
-        GeoPoint[]? path = null)
+        GeoPoint[]? path = null,
+        GeoPoint[]? stopPoints = null)
     {
         // 一条线路至少要有起点和终点两站。
         if (stopIds.Length < 2)
@@ -46,6 +48,12 @@ public class Line
             }
         }
 
+        // 站台位置要么不给，要么每站一个。
+        if (stopPoints != null && stopPoints.Length != 0 && stopPoints.Length != stopIds.Length)
+        {
+            throw new ArgumentException("站台位置的个数必须和站点数相同。", nameof(stopPoints));
+        }
+
         Id = id;
         Name = name;
         FirstBus = firstBus;
@@ -53,6 +61,7 @@ public class Line
         StopIds = stopIds;
         MinutesToNext = minutesToNext;
         Path = path ?? new GeoPoint[0];
+        StopPoints = stopPoints ?? new GeoPoint[0];
     }
 
     /// <summary>线路编号，在所有线路中唯一。</summary>
@@ -78,4 +87,15 @@ public class Line
     /// 只用来在地图上画线，选路算法不用它。手动录入的线路没有形状，这个数组是空的，画图时改为把站点直接连起来。
     /// </summary>
     public GeoPoint[] Path { get; }
+
+    /// <summary>
+    /// 这条线路在每一站实际停靠的站台位置：StopPoints[i] 对应 StopIds[i]。
+    /// <para>
+    /// 为什么站点表里有了位置还要这个：同名而且离得近的站在导入时合并成一个站（换乘就靠这个），
+    /// 站点表只记一个代表位置。但一个大站常有好几个站台，不同线路停在不同的路上，可能相距几百米。
+    /// 地图上画某条线路时要用它自己的站台，线才接得上。
+    /// </para>
+    /// 只用来画图，选路算法不用它。手动录入的线路没有站台位置，这个数组是空的，画图时改用站点的位置。
+    /// </summary>
+    public GeoPoint[] StopPoints { get; }
 }

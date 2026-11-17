@@ -203,4 +203,52 @@ public sealed class TransitDatabaseTests : IDisposable
         _db.AddLine("带形状的线路", "06:00", "22:00", new int[] { a, b }, new int[] { 5 });
         Assert.Empty(_db.FindLineByName("带形状的线路")!.Path);
     }
+
+    [Fact]
+    public void StopPointsAreStoredAndReadBack()
+    {
+        int a = _db.AddStop("站台站甲", 32.0, 118.7);
+        int b = _db.AddStop("站台站乙", 32.1, 118.8);
+
+        // 这条线路在乙站停的站台离站点的代表位置有一段距离。
+        GeoPoint[] points = { new GeoPoint(32.0, 118.7), new GeoPoint(32.103, 118.804) };
+        _db.AddLine("带站台的线路", "06:00", "22:00", new int[] { a, b }, new int[] { 5 }, null, points);
+        _db.AddLine("不带站台的线路", "06:00", "22:00", new int[] { b, a }, new int[] { 5 });
+
+        Line withPoints = _db.FindLineByName("带站台的线路")!;
+        Assert.Equal(2, withPoints.StopPoints.Length);
+        Assert.Equal(32.103, withPoints.StopPoints[1].Latitude);
+        Assert.Equal(118.804, withPoints.StopPoints[1].Longitude);
+        Assert.Empty(_db.FindLineByName("不带站台的线路")!.StopPoints);
+    }
+
+    [Fact]
+    public void OldDatabaseGetsStopPointColumns()
+    {
+        // 模拟旧版本建的库：line_stops 没有 lat、lon 两列，里面已经有一条线路。
+        _db.Dispose();
+        File.Delete(_path);
+        using (Microsoft.Data.Sqlite.SqliteConnection old = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + _path))
+        {
+            old.Open();
+            using Microsoft.Data.Sqlite.SqliteCommand command = old.CreateCommand();
+            command.CommandText =
+                "CREATE TABLE stops (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, lat REAL NOT NULL, lon REAL NOT NULL);" +
+                "CREATE TABLE lines (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, first_bus TEXT NOT NULL, last_bus TEXT NOT NULL);" +
+                "CREATE TABLE line_stops (line_id INTEGER NOT NULL, seq INTEGER NOT NULL, stop_id INTEGER NOT NULL, " +
+                "minutes_to_next INTEGER, PRIMARY KEY (line_id, seq));" +
+                "INSERT INTO stops VALUES (1, '甲', 32.0, 118.7), (2, '乙', 32.1, 118.8);" +
+                "INSERT INTO lines VALUES (1, '旧线路', '06:00', '22:00');" +
+                "INSERT INTO line_stops VALUES (1, 0, 1, 5), (1, 1, 2, NULL);";
+            command.ExecuteNonQuery();
+        }
+
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        // 用新版本打开：自动补上两列，旧线路照样能读，只是没有站台位置。
+        _db = new TransitDatabase(_path);
+        Line line = _db.FindLineByName("旧线路")!;
+        Assert.Equal(new int[] { 1, 2 }, line.StopIds);
+        Assert.Empty(line.StopPoints);
+    }
 }

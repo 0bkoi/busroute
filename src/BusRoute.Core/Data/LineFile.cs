@@ -64,14 +64,16 @@ public static class LineFile
             writer.WriteString("firstBus", line.FirstBus);
             writer.WriteString("lastBus", line.LastBus);
 
+            // 每一站写站名和位置。位置优先写这条线路自己的站台位置，没有时写站点的位置。
+            bool hasPoints = line.StopPoints.Length == line.StopIds.Length;
             writer.WriteStartArray("stops");
             for (int p = 0; p < line.StopIds.Length; p++)
             {
                 Stop stop = stopById[line.StopIds[p]];
                 writer.WriteStartObject();
                 writer.WriteString("name", stop.Name);
-                writer.WriteNumber("lat", stop.Latitude);
-                writer.WriteNumber("lon", stop.Longitude);
+                writer.WriteNumber("lat", hasPoints ? line.StopPoints[p].Latitude : stop.Latitude);
+                writer.WriteNumber("lon", hasPoints ? line.StopPoints[p].Longitude : stop.Longitude);
                 writer.WriteEndObject();
             }
 
@@ -261,11 +263,19 @@ public static class LineFile
         }
 
         // 把每个站换成数据库里的站点编号，没有的就新建。
+        // 同时记下文件里这一站的位置，就是这条线路自己的站台位置；有一站没有位置（0, 0）就整条不记。
         int[] stopIds = new int[keptIndexes.Count];
+        GeoPoint[] stopPoints = new GeoPoint[keptIndexes.Count];
+        bool allHavePosition = true;
         for (int k = 0; k < keptIndexes.Count; k++)
         {
             int i = keptIndexes[k];
             stopIds[k] = ResolveStop(database, result, stopsByName, names[i], latitudes[i], longitudes[i]);
+            stopPoints[k] = new GeoPoint(latitudes[i], longitudes[i]);
+            if (latitudes[i] == 0 && longitudes[i] == 0)
+            {
+                allHavePosition = false;
+            }
         }
 
         string firstBus = GetString(line, "firstBus") ?? OsmImporter.DefaultFirstBus;
@@ -273,7 +283,7 @@ public static class LineFile
 
         try
         {
-            database.AddLine(name, firstBus, lastBus, stopIds, keptMinutes.ToArray(), GetPath(line));
+            database.AddLine(name, firstBus, lastBus, stopIds, keptMinutes.ToArray(), GetPath(line), allHavePosition ? stopPoints : null);
             result.LinesAdded++;
         }
         catch (ArgumentException)

@@ -91,6 +91,9 @@ public class MapView : Control
     /// <summary>鼠标离站点圆点多少像素以内算点中了它。</summary>
     private const double HitRadius = 10;
 
+    /// <summary>换乘的两个站台相距超过这么多米，地图上就画一段步行虚线。</summary>
+    private const double WalkDrawMeters = 30;
+
     /// <summary>下载瓦片时报给服务器的程序标识。</summary>
     private const string UserAgent = "BusRouteCoursework/1.0";
 
@@ -137,8 +140,14 @@ public class MapView : Control
     /// <summary>所有折线加起来的长度（世界坐标），“画线”动画按它算画到了哪里。</summary>
     private double _shapesLength;
 
-    /// <summary>突出显示的内容涉及的站点编号。这些站点在任何缩放级别下都可以点。</summary>
-    private HashSet<int> _highlightStops = new HashSet<int>();
+    /// <summary>
+    /// 突出显示的内容里能点的站：站点编号和它画在哪里（世界坐标）。这些站在任何缩放级别下都可以点。
+    /// 同一个站在不同线路上可能画在不同的站台，所以按位置记，而不是只记编号。
+    /// </summary>
+    private List<(int StopId, Point World)> _clickPoints = new List<(int StopId, Point World)>();
+
+    /// <summary>方案里每一段乘车的上车站在线路里是第几站；找不到时是 -1。和方案的各段一一对应。</summary>
+    private List<int> _boardIndexes = new List<int>();
 
     /// <summary>是否已经设置过初始视野。要等控件有了大小才能设置。</summary>
     private bool _viewReady;
@@ -309,6 +318,35 @@ public class MapView : Control
     }
 
     /// <summary>
+    /// 世界坐标里的一段长度换算成米。整个世界的宽度是赤道的周长，南京附近还要乘纬度的余弦。
+    /// </summary>
+    /// <param name="length">世界坐标里的长度。</param>
+    /// <returns>米数。</returns>
+    private static double ToMeters(double length)
+    {
+        return length * 40075016.686 * Math.Cos(32.06 * Math.PI / 180);
+    }
+
+    /// <summary>
+    /// 一条线路第 index 站画在哪里（世界坐标）：有这条线路自己的站台位置就用它，否则用站点的位置。
+    /// </summary>
+    /// <param name="line">线路。</param>
+    /// <param name="index">第几站。</param>
+    /// <param name="world">位置。</param>
+    /// <returns>有位置返回 true；站点没有位置（手动录入的）返回 false。</returns>
+    private bool TryGetPlatform(Line line, int index, out Point world)
+    {
+        if (line.StopPoints.Length == line.StopIds.Length)
+        {
+            GeoPoint point = line.StopPoints[index];
+            world = Project(point.Latitude, point.Longitude);
+            return true;
+        }
+
+        return _stopPositions.TryGetValue(line.StopIds[index], out world);
+    }
+
+    /// <summary>
     /// 两个点之间的直线距离。
     /// </summary>
     /// <param name="a">一个点。</param>
@@ -432,21 +470,25 @@ public class MapView : Control
     /// </para>
     /// </summary>
     /// <param name="segment">一段乘车。</param>
-    /// <returns>这一段沿路的一串点；线路没有形状时退回到把这一段的站点直接连起来。</returns>
-    private List<Point> SegmentShape(RideSegment segment)
+    /// <param name="boardIndex">上车站在线路里是第几站；-1 表示没找到。</param>
+    /// <returns>这一段沿路的一串点；线路没有形状时退回到把这一段的站台直接连起来。</returns>
+    private List<Point> SegmentShape(RideSegment segment, int boardIndex)
     {
-        // 退路：这一段经过的站点直接连起来。
+        Line line = segment.Line;
+
+        // 退路：这一段经过的站台直接连起来。
         List<Point> stopPoints = new List<Point>();
-        foreach (int stopId in segment.StopIds)
+        for (int k = 0; k < segment.StopIds.Count; k++)
         {
-            if (_stopPositions.TryGetValue(stopId, out Point position))
+            bool found = boardIndex >= 0
+                ? TryGetPlatform(line, boardIndex + k, out Point position)
+                : _stopPositions.TryGetValue(segment.StopIds[k], out position);
+            if (found)
             {
                 stopPoints.Add(position);
             }
         }
 
-        Line line = segment.Line;
-        int boardIndex = FindSegmentStart(line.StopIds, segment.StopIds);
         if (line.Path.Length < 2 || boardIndex < 0)
         {
             return stopPoints;
@@ -455,14 +497,14 @@ public class MapView : Control
         List<Point> path = LineShape(line);
         int alightIndex = boardIndex + segment.StopIds.Count - 1;
 
-        // 依次给第 0 站到下车站在形状上定位。fromPiece 是上一个站落在形状的第几小段上。
+        // 依次给第 0 站到下车站在形状上定位（用这条线路自己的站台）。fromPiece 是上一个站落在形状的第几小段上。
         int fromPiece = 0;
         int boardPiece = 0;
         Point boardPoint = default;
         Point alightPoint = default;
         for (int i = 0; i <= alightIndex; i++)
         {
-            if (!_stopPositions.TryGetValue(line.StopIds[i], out Point stop))
+            if (!TryGetPlatform(line, i, out Point stop))
             {
                 // 这一段里有站点没有位置，没法定位，用退路。
                 if (i >= boardIndex)
@@ -571,7 +613,8 @@ public class MapView : Control
         _shapes = new List<List<Point>>();
         _shapeColors = new List<Color>();
         _shapeLines = new List<Line?>();
-        _highlightStops = new HashSet<int>();
+        _clickPoints = new List<(int StopId, Point World)>();
+        _boardIndexes = new List<int>();
         _shapesLength = 0;
 
         if (Plan != null)
@@ -580,16 +623,26 @@ public class MapView : Control
             List<RideSegment> segments = Plan.Itinerary.Segments;
             for (int i = 0; i < segments.Count; i++)
             {
+                Line line = segments[i].Line;
+                int boardIndex = FindSegmentStart(line.StopIds, segments[i].StopIds);
+                _boardIndexes.Add(boardIndex);
+
                 Color color = PlanViewModel.SegmentColors[i % PlanViewModel.SegmentColors.Length];
-                AddShape(SegmentShape(segments[i]), color, segments[i].Line);
-                _highlightStops.UnionWith(segments[i].StopIds);
+                AddShape(SegmentShape(segments[i], boardIndex), color, line);
+                for (int k = 0; k < segments[i].StopIds.Count; k++)
+                {
+                    AddClickPoint(line, boardIndex < 0 ? -1 : boardIndex + k, segments[i].StopIds[k]);
+                }
             }
         }
         else if (FocusLine != null)
         {
             // 线路：整条线一条折线。
             AddShape(LineShape(FocusLine), PlanViewModel.SegmentColors[0], FocusLine);
-            _highlightStops.UnionWith(FocusLine.StopIds);
+            for (int k = 0; k < FocusLine.StopIds.Length; k++)
+            {
+                AddClickPoint(FocusLine, k, FocusLine.StopIds[k]);
+            }
         }
         else if (FocusStop != null)
         {
@@ -599,7 +652,7 @@ public class MapView : Control
                 AddShape(LineShape(link.Line), link.Color, link.Line);
             }
 
-            _highlightStops.Add(FocusStop.Stop.Id);
+            AddClickPoint(null, -1, FocusStop.Stop.Id);
         }
 
         foreach (List<Point> shape in _shapes)
@@ -622,6 +675,23 @@ public class MapView : Control
         }
 
         RequestFrame();
+    }
+
+    /// <summary>
+    /// 记下一个能点的站。
+    /// </summary>
+    /// <param name="line">它在哪条线路上；没有线路时为 null。</param>
+    /// <param name="index">它是线路的第几站，用来找站台；-1 表示直接用站点的位置。</param>
+    /// <param name="stopId">站点编号。</param>
+    private void AddClickPoint(Line? line, int index, int stopId)
+    {
+        bool found = line != null && index >= 0
+            ? TryGetPlatform(line, index, out Point world)
+            : _stopPositions.TryGetValue(stopId, out world);
+        if (found)
+        {
+            _clickPoints.Add((stopId, world));
+        }
     }
 
     /// <summary>
@@ -893,21 +963,28 @@ public class MapView : Control
     /// <returns>离鼠标最近、而且在 <see cref="HitRadius"/> 以内的站点编号；没有返回 -1。</returns>
     private int HitStop(Point cursor)
     {
-        bool allStops = Settings.ShowStops && Zoom >= Settings.StopsMinZoom;
         int best = -1;
         double bestDistance = HitRadius;
-        foreach (KeyValuePair<int, Point> entry in _stopPositions)
+        foreach ((int stopId, Point world) in _clickPoints)
         {
-            if (!allStops && !_highlightStops.Contains(entry.Key))
-            {
-                continue;
-            }
-
-            double distance = Distance(ToScreen(entry.Value), cursor);
+            double distance = Distance(ToScreen(world), cursor);
             if (distance < bestDistance)
             {
                 bestDistance = distance;
-                best = entry.Key;
+                best = stopId;
+            }
+        }
+
+        if (Settings.ShowStops && Zoom >= Settings.StopsMinZoom)
+        {
+            foreach (KeyValuePair<int, Point> entry in _stopPositions)
+            {
+                double distance = Distance(ToScreen(entry.Value), cursor);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = entry.Key;
+                }
             }
         }
 
@@ -1118,32 +1195,82 @@ public class MapView : Control
         // 第一遍：线。
         DrawShapes(context, reveal, Settings.RouteWidth);
 
-        // 第二遍：途经站的小圆点。放在线的后面画，圆点才不会被别的段的线盖住。
-        foreach (RideSegment segment in plan.Segments)
+        // 第二遍：途经站的小圆点（画在这条线路自己的站台上）。放在线的后面画，圆点才不会被别的段的线盖住。
+        for (int i = 0; i < plan.Segments.Count; i++)
         {
+            RideSegment segment = plan.Segments[i];
             for (int k = 1; k < segment.StopIds.Count - 1; k++)
             {
-                if (_stopPositions.TryGetValue(segment.StopIds[k], out Point position))
+                if (SegmentStop(i, k, out Point position))
                 {
                     DrawRouteStop(context, ToScreen(position));
                 }
             }
         }
 
-        // 第三遍：上车、换乘、下车的站，大圆点加站名。
+        // 第三遍：换乘时如果下车的站台和上车的站台不在一处，中间画一段虚线表示步行。
+        for (int i = 1; i < plan.Segments.Count; i++)
+        {
+            RideSegment previous = plan.Segments[i - 1];
+            if (SegmentStop(i - 1, previous.StopIds.Count - 1, out Point alight)
+                && SegmentStop(i, 0, out Point board)
+                && ToMeters(Distance(alight, board)) > WalkDrawMeters)
+            {
+                DrawWalk(context, alight, board);
+            }
+        }
+
+        // 第四遍：上车、换乘、下车的站，大圆点加站名。
         // usedAreas 记下已经写了字的位置，后面的站名和它们重叠时往下挪。
         List<Rect> usedAreas = new List<Rect>();
         for (int i = 0; i < plan.Segments.Count; i++)
         {
             RideSegment segment = plan.Segments[i];
             Color color = PlanViewModel.SegmentColors[i % PlanViewModel.SegmentColors.Length];
-            DrawKeyStop(context, segment.StopIds[0], color, i == 0 ? "起 " : "换乘 ", usedAreas);
-
-            if (i == plan.Segments.Count - 1)
+            if (SegmentStop(i, 0, out Point board))
             {
-                DrawKeyStop(context, segment.StopIds[segment.StopIds.Count - 1], color, "终 ", usedAreas);
+                DrawKeyStop(context, board, segment.StopIds[0], color, i == 0 ? "起 " : "换乘 ", usedAreas);
+            }
+
+            int last = segment.StopIds.Count - 1;
+            if (i == plan.Segments.Count - 1 && SegmentStop(i, last, out Point alight))
+            {
+                DrawKeyStop(context, alight, segment.StopIds[last], color, "终 ", usedAreas);
             }
         }
+    }
+
+    /// <summary>
+    /// 方案第 segmentIndex 段的第 k 站画在哪里：这条线路自己的站台；找不到站台时用站点的位置。
+    /// </summary>
+    /// <param name="segmentIndex">第几段乘车。</param>
+    /// <param name="k">这一段里的第几站，0 是上车站。</param>
+    /// <param name="world">位置（世界坐标）。</param>
+    /// <returns>有位置返回 true。</returns>
+    private bool SegmentStop(int segmentIndex, int k, out Point world)
+    {
+        RideSegment segment = Plan!.Itinerary.Segments[segmentIndex];
+        int boardIndex = segmentIndex < _boardIndexes.Count ? _boardIndexes[segmentIndex] : -1;
+        if (boardIndex >= 0)
+        {
+            return TryGetPlatform(segment.Line, boardIndex + k, out world);
+        }
+
+        return _stopPositions.TryGetValue(segment.StopIds[k], out world);
+    }
+
+    /// <summary>
+    /// 画一段步行：两个站台之间的白色虚线。
+    /// </summary>
+    /// <param name="context">画图工具。</param>
+    /// <param name="from">从哪里走（世界坐标）。</param>
+    /// <param name="to">走到哪里（世界坐标）。</param>
+    private void DrawWalk(DrawingContext context, Point from, Point to)
+    {
+        // 虚线的长短按线宽的倍数算：画 1 份、空 1.6 份，圆头，看起来是一串点。
+        Pen dots = new Pen(Brushes.White, 3, new DashStyle(new double[] { 0.1, 1.8 }, 0), PenLineCap.Round);
+        context.DrawLine(new Pen(OutlineBrush, 6, lineCap: PenLineCap.Round), ToScreen(from), ToScreen(to));
+        context.DrawLine(dots, ToScreen(from), ToScreen(to));
     }
 
     /// <summary>
@@ -1160,7 +1287,7 @@ public class MapView : Control
         int last = line.StopIds.Length - 1;
         for (int k = 1; k < last; k++)
         {
-            if (_stopPositions.TryGetValue(line.StopIds[k], out Point position))
+            if (TryGetPlatform(line, k, out Point position))
             {
                 DrawRouteStop(context, ToScreen(position));
             }
@@ -1169,12 +1296,19 @@ public class MapView : Control
         // 先写起点和终点，它们优先占位置；再写中间的站名。
         List<Rect> usedAreas = new List<Rect>();
         Color color = PlanViewModel.SegmentColors[0];
-        DrawKeyStop(context, line.StopIds[0], color, "起 ", usedAreas);
-        DrawKeyStop(context, line.StopIds[last], color, "终 ", usedAreas);
+        if (TryGetPlatform(line, 0, out Point first))
+        {
+            DrawKeyStop(context, first, line.StopIds[0], color, "起 ", usedAreas);
+        }
+
+        if (TryGetPlatform(line, last, out Point end))
+        {
+            DrawKeyStop(context, end, line.StopIds[last], color, "终 ", usedAreas);
+        }
 
         for (int k = 1; k < last && Service != null; k++)
         {
-            if (_stopPositions.TryGetValue(line.StopIds[k], out Point position))
+            if (TryGetPlatform(line, k, out Point position))
             {
                 string name = Service.GetStopName(line.StopIds[k]);
                 DrawLabel(context, name, ToScreen(position), LabelBrush, Settings.LabelSize, usedAreas, true);
@@ -1228,18 +1362,19 @@ public class MapView : Control
     /// 画一个关键站点（上车、换乘、下车，或线路的起点终点）：白底彩边的大圆点，旁边写站名。
     /// </summary>
     /// <param name="context">画图工具。</param>
-    /// <param name="stopId">站点编号。</param>
+    /// <param name="world">画在哪里（世界坐标），一般是线路自己的站台。</param>
+    /// <param name="stopId">站点编号，用来取站名。</param>
     /// <param name="color">圆点边框的颜色。</param>
     /// <param name="prefix">写在站名前面的字：“起”“换乘”“终”。</param>
     /// <param name="usedAreas">已经写了字的位置，用来避开重叠。</param>
-    private void DrawKeyStop(DrawingContext context, int stopId, Color color, string prefix, List<Rect> usedAreas)
+    private void DrawKeyStop(DrawingContext context, Point world, int stopId, Color color, string prefix, List<Rect> usedAreas)
     {
-        if (Service == null || !_stopPositions.TryGetValue(stopId, out Point position))
+        if (Service == null)
         {
             return;
         }
 
-        Point center = ToScreen(position);
+        Point center = ToScreen(world);
         double radius = Settings.KeyStopSize;
         context.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(color), 3), center, radius, radius);
         DrawLabel(context, prefix + Service.GetStopName(stopId), center, Brushes.White, Settings.KeyLabelSize, usedAreas);

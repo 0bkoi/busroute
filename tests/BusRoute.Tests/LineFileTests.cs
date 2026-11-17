@@ -200,4 +200,32 @@ public sealed class LineFileTests : IDisposable
         Assert.Equal(3, _db.FindLineByName("有形状")!.Path.Length);
         Assert.Empty(_db.FindLineByName("没形状")!.Path);
     }
+
+    [Fact]
+    public void EachLineKeepsItsOwnPlatformPositions()
+    {
+        // 两条线路都经过“换乘站”，但停在相距约 300 米的两个站台。导入后它们是同一个站（才能换乘），
+        // 各自却记得自己的站台；导出再导入，站台位置不变。
+        File.WriteAllText(_jsonPath, """
+            { "lines": [
+              { "name": "甲线", "stops": [ { "name": "起点", "lat": 32.000, "lon": 118.700 },
+                                         { "name": "换乘站", "lat": 32.0848, "lon": 118.9033 } ], "minutesToNext": [ 5 ] },
+              { "name": "乙线", "stops": [ { "name": "换乘站", "lat": 32.0856, "lon": 118.9064 },
+                                         { "name": "终点", "lat": 32.090, "lon": 118.950 } ], "minutesToNext": [ 6 ] } ] }
+            """);
+        LineFile.Import(_db, _jsonPath);
+
+        Line first = _db.FindLineByName("甲线")!;
+        Line second = _db.FindLineByName("乙线")!;
+        Assert.Equal(first.StopIds[1], second.StopIds[0]);
+        Assert.Equal(118.9033, first.StopPoints[1].Longitude);
+        Assert.Equal(118.9064, second.StopPoints[0].Longitude);
+
+        string exported = _jsonPath + ".out.json";
+        LineFile.Export(_db, exported);
+        _db.ClearTransitData();
+        LineFile.Import(_db, exported);
+        File.Delete(exported);
+        Assert.Equal(118.9064, _db.FindLineByName("乙线")!.StopPoints[0].Longitude);
+    }
 }

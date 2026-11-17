@@ -195,6 +195,7 @@ public sealed class TransitDatabase : IDisposable
     /// <param name="stopIds">依次经过的站点编号。</param>
     /// <param name="minutesToNext">相邻两站之间的预估分钟数。</param>
     /// <param name="path">线路沿道路走过的形状，只用来画图；没有时可以不给。</param>
+    /// <param name="stopPoints">这条线路在每一站实际停靠的站台位置，只用来画图；没有时可以不给。</param>
     /// <returns>新线路的编号。</returns>
     /// <exception cref="InvalidOperationException">线路名已存在时抛出。</exception>
     /// <exception cref="ArgumentException">线路数据不合法时抛出。</exception>
@@ -204,7 +205,8 @@ public sealed class TransitDatabase : IDisposable
         string lastBus,
         int[] stopIds,
         int[] minutesToNext,
-        GeoPoint[]? path = null)
+        GeoPoint[]? path = null,
+        GeoPoint[]? stopPoints = null)
     {
         if (FindLineByName(name) != null)
         {
@@ -212,7 +214,7 @@ public sealed class TransitDatabase : IDisposable
         }
 
         // 借用 Line 的构造函数检查数据是否合法，不合法会在这里抛出异常。
-        Line checkedLine = new Line(0, name, firstBus, lastBus, stopIds, minutesToNext, path);
+        Line checkedLine = new Line(0, name, firstBus, lastBus, stopIds, minutesToNext, path, stopPoints);
 
         // 事务：线路和它的站点序列要么都写进去，要么都不写。
         // 如果已经在批量操作里，就用批量操作的事务，不再另开。
@@ -226,7 +228,7 @@ public sealed class TransitDatabase : IDisposable
         command.ExecuteNonQuery();
         int lineId = GetLastInsertId();
 
-        InsertLineStops(lineId, checkedLine.StopIds, checkedLine.MinutesToNext);
+        InsertLineStops(lineId, checkedLine);
         InsertLineShape(lineId, checkedLine.Path);
         transaction?.Commit();
         return lineId;
@@ -319,7 +321,7 @@ public sealed class TransitDatabase : IDisposable
         deleteStops.Parameters.AddWithValue("$id", line.Id);
         deleteStops.ExecuteNonQuery();
 
-        InsertLineStops(line.Id, line.StopIds, line.MinutesToNext);
+        InsertLineStops(line.Id, line);
 
         // 形状也是同样的改法：旧的全部删掉，按新的重新写入。
         using SqliteCommand deleteShape = CreateCommand("DELETE FROM line_shapes WHERE line_id = $id");
@@ -479,14 +481,21 @@ public sealed class TransitDatabase : IDisposable
             "last_bus TEXT NOT NULL)");
 
         // 线路站点表：线路 line_id 的第 seq 站是 stop_id，
-        // 到下一站要 minutes_to_next 分钟（终点站这一列为空）。
+        // 到下一站要 minutes_to_next 分钟（终点站这一列为空），
+        // 这条线路在这一站停靠的站台位置是 (lat, lon)（不知道时为空）。
         Execute(
             "CREATE TABLE IF NOT EXISTS line_stops (" +
             "line_id INTEGER NOT NULL REFERENCES lines(id) ON DELETE CASCADE, " +
             "seq INTEGER NOT NULL, " +
             "stop_id INTEGER NOT NULL REFERENCES stops(id), " +
             "minutes_to_next INTEGER, " +
+            "lat REAL, " +
+            "lon REAL, " +
             "PRIMARY KEY (line_id, seq))");
+
+        // 旧版本建的库里 line_stops 没有站台位置这两列，补上。旧数据这两列为空，画图时改用站点的位置。
+        AddColumnIfMissing("line_stops", "lat", "REAL");
+        AddColumnIfMissing("line_stops", "lon", "REAL");
 
         // 线路形状表：线路 line_id 沿道路走过的第 seq 个点的经纬度。只用来画图。
         // 结构和 line_stops 一样，一个点一行；删除线路时它的形状也一起删除。
@@ -508,30 +517,67 @@ public sealed class TransitDatabase : IDisposable
     }
 
     /// <summary>
-    /// 把一条线路的站点序列写入 line_stops 表。
+    /// 给表补上一列；已经有这一列时什么也不做。用来升级旧版本建的数据库。
+    /// </summary>
+    /// <param name="table">表名。</param>
+    /// <param name="column">列名。</param>
+    /// <param name="type">列的类型。</param>
+    private void AddColumnIfMissing(string table, string column, string type)
+    {
+        // PRAGMA table_info 列出表的每一列，第 2 个字段（下标 1）是列名。
+        using (SqliteCommand command = CreateCommand("PRAGMA table_info(" + table + ")"))
+        using (SqliteDataReader reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                if (reader.GetString(1) == column)
+                {
+                    return;
+                }
+            }
+        }
+
+        // 表名、列名、类型都是程序里写死的，不是用户输入，可以直接拼进语句。
+        Execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + type);
+    }
+
+    /// <summary>
+    /// 把一条线路的站点序列（以及站间时间、站台位置）写入 line_stops 表。
     /// </summary>
     /// <param name="lineId">线路编号。</param>
-    /// <param name="stopIds">依次经过的站点编号。</param>
-    /// <param name="minutesToNext">相邻两站之间的预估分钟数。</param>
-    private void InsertLineStops(int lineId, int[] stopIds, int[] minutesToNext)
+    /// <param name="line">线路，用它的站点、站间时间和站台位置。</param>
+    private void InsertLineStops(int lineId, Line line)
     {
-        for (int seq = 0; seq < stopIds.Length; seq++)
+        bool hasPoints = line.StopPoints.Length == line.StopIds.Length;
+        for (int seq = 0; seq < line.StopIds.Length; seq++)
         {
             using SqliteCommand command = CreateCommand(
-                "INSERT INTO line_stops (line_id, seq, stop_id, minutes_to_next) " +
-                "VALUES ($line, $seq, $stop, $minutes)");
+                "INSERT INTO line_stops (line_id, seq, stop_id, minutes_to_next, lat, lon) " +
+                "VALUES ($line, $seq, $stop, $minutes, $lat, $lon)");
             command.Parameters.AddWithValue("$line", lineId);
             command.Parameters.AddWithValue("$seq", seq);
-            command.Parameters.AddWithValue("$stop", stopIds[seq]);
+            command.Parameters.AddWithValue("$stop", line.StopIds[seq]);
 
             // 终点站没有“到下一站的时间”，存成空值。
-            if (seq < minutesToNext.Length)
+            if (seq < line.MinutesToNext.Length)
             {
-                command.Parameters.AddWithValue("$minutes", minutesToNext[seq]);
+                command.Parameters.AddWithValue("$minutes", line.MinutesToNext[seq]);
             }
             else
             {
                 command.Parameters.AddWithValue("$minutes", DBNull.Value);
+            }
+
+            // 没有站台位置时也存成空值。
+            if (hasPoints)
+            {
+                command.Parameters.AddWithValue("$lat", line.StopPoints[seq].Latitude);
+                command.Parameters.AddWithValue("$lon", line.StopPoints[seq].Longitude);
+            }
+            else
+            {
+                command.Parameters.AddWithValue("$lat", DBNull.Value);
+                command.Parameters.AddWithValue("$lon", DBNull.Value);
             }
 
             command.ExecuteNonQuery();
@@ -589,9 +635,11 @@ public sealed class TransitDatabase : IDisposable
     {
         List<int> stopIds = new List<int>();
         List<int> minutes = new List<int>();
+        List<GeoPoint> points = new List<GeoPoint>();
+        bool allPoints = true;
 
         using SqliteCommand command = CreateCommand(
-            "SELECT stop_id, minutes_to_next FROM line_stops WHERE line_id = $id ORDER BY seq");
+            "SELECT stop_id, minutes_to_next, lat, lon FROM line_stops WHERE line_id = $id ORDER BY seq");
         command.Parameters.AddWithValue("$id", id);
         using SqliteDataReader reader = command.ExecuteReader();
         while (reader.Read())
@@ -603,9 +651,20 @@ public sealed class TransitDatabase : IDisposable
             {
                 minutes.Add(reader.GetInt32(1));
             }
+
+            // 站台位置：有一站缺了就当整条线路都没有。
+            if (reader.IsDBNull(2) || reader.IsDBNull(3))
+            {
+                allPoints = false;
+            }
+            else
+            {
+                points.Add(new GeoPoint(reader.GetDouble(2), reader.GetDouble(3)));
+            }
         }
 
-        return new Line(id, name, firstBus, lastBus, stopIds.ToArray(), minutes.ToArray(), ReadLineShape(id));
+        GeoPoint[]? stopPoints = allPoints ? points.ToArray() : null;
+        return new Line(id, name, firstBus, lastBus, stopIds.ToArray(), minutes.ToArray(), ReadLineShape(id), stopPoints);
     }
 
     /// <summary>
