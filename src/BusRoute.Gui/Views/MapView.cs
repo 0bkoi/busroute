@@ -6,11 +6,16 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Platform;
+using Avalonia.Rendering.SceneGraph;
+using Avalonia.Skia;
 
 using BusRoute.Core;
 using BusRoute.Core.Model;
 using BusRoute.Core.Routing;
 using BusRoute.Gui.ViewModels;
+
+using SkiaSharp;
 
 namespace BusRoute.Gui.Views;
 
@@ -33,6 +38,16 @@ public class MapView : Control
     /// <summary>要高亮显示的方案；没有选中方案时为 null。由界面绑定传进来。</summary>
     public static readonly StyledProperty<PlanViewModel?> PlanProperty =
         AvaloniaProperty.Register<MapView, PlanViewModel?>(nameof(Plan));
+
+    /// <summary>浮在地图上的查询面板占的区域。地图在它后面画毛玻璃，对准路线时避开它。</summary>
+    public static readonly StyledProperty<Rect> PanelAreaProperty =
+        AvaloniaProperty.Register<MapView, Rect>(nameof(PanelArea));
+
+    /// <summary>查询面板的圆角半径，毛玻璃的形状要和它一致。</summary>
+    private const float PanelCornerRadius = 16;
+
+    /// <summary>毛玻璃的模糊程度，数值越大越模糊。</summary>
+    private const float GlassBlur = 14;
 
     /// <summary>平面坐标的原点（南京市中心附近）。坐标取相对于它的差值，数值小，画图时精度高。</summary>
     private const double OriginLongitude = 118.78;
@@ -88,7 +103,7 @@ public class MapView : Control
     static MapView()
     {
         // 这两个属性一变，框架就自动重新调用 Render。
-        AffectsRender<MapView>(ServiceProperty, PlanProperty);
+        AffectsRender<MapView>(ServiceProperty, PlanProperty, PanelAreaProperty);
     }
 
     /// <summary>
@@ -112,6 +127,13 @@ public class MapView : Control
     {
         get { return GetValue(PlanProperty); }
         set { SetValue(PlanProperty, value); }
+    }
+
+    /// <summary>浮在地图上的查询面板占的区域。</summary>
+    public Rect PanelArea
+    {
+        get { return GetValue(PanelAreaProperty); }
+        set { SetValue(PanelAreaProperty, value); }
     }
 
     // ------------------------------------------------------------ 坐标换算
@@ -276,21 +298,24 @@ public class MapView : Control
             return;
         }
 
-        // 横向和纵向各算一个“刚好放下”的比例，取小的那个，两个方向就都放得下。
-        // 站名写在圆点的右边，所以右边留的边要比其他三边宽，不然最右边那个站的名字会被切掉。
+        // 路线要放进“可用区域”里：左边让开查询面板；站名写在圆点右边，所以右边也要多留一些。
         const double padding = 70;
         const double rightPadding = 220;
+        double left = PanelArea.Right + padding;
+        double areaWidth = Math.Max(Bounds.Width - left - rightPadding, 100);
+        double areaHeight = Math.Max(Bounds.Height - 2 * padding, 100);
+
+        // 横向和纵向各算一个“刚好放下”的比例，取小的那个，两个方向就都放得下。
         double width = Math.Max(maxX - minX, 0.002);
         double height = Math.Max(maxY - minY, 0.002);
-        _scale = Math.Min(
-            (Bounds.Width - padding - rightPadding) / width,
-            (Bounds.Height - 2 * padding) / height);
+        _scale = Math.Min(areaWidth / width, areaHeight / height);
 
-        // 让范围的中心落在“去掉四周留边后剩下的那块区域”的中心。
+        // 让路线范围的中心落在可用区域的中心。
         double centerX = (minX + maxX) / 2;
         double centerY = (minY + maxY) / 2;
-        double areaCenterX = padding + (Bounds.Width - padding - rightPadding) / 2;
-        _offset = new Point(areaCenterX - centerX * _scale, Bounds.Height / 2 - centerY * _scale);
+        _offset = new Point(
+            left + areaWidth / 2 - centerX * _scale,
+            Bounds.Height / 2 - centerY * _scale);
         _viewReady = true;
         InvalidateVisual();
     }
@@ -384,6 +409,92 @@ public class MapView : Control
         if (Plan != null)
         {
             DrawPlan(context, Plan.Itinerary);
+        }
+
+        // 最后把查询面板后面的那一块模糊掉，做出毛玻璃的效果。
+        if (PanelArea.Width > 0)
+        {
+            context.Custom(new GlassEffect(new Rect(Bounds.Size), PanelArea));
+        }
+    }
+
+    /// <summary>
+    /// 毛玻璃效果：把已经画好的画面里指定的一块圆角矩形区域模糊掉。
+    /// Avalonia 自带的画图工具做不了“模糊已经画好的内容”，所以这里直接用它底层的 Skia 画图库。
+    /// </summary>
+    private sealed class GlassEffect : ICustomDrawOperation
+    {
+        /// <summary>要模糊的区域。</summary>
+        private readonly Rect _area;
+
+        /// <summary>
+        /// 创建一次毛玻璃绘制。
+        /// </summary>
+        /// <param name="bounds">整个地图控件的范围。</param>
+        /// <param name="area">要模糊的区域。</param>
+        public GlassEffect(Rect bounds, Rect area)
+        {
+            Bounds = bounds;
+            _area = area;
+        }
+
+        /// <summary>这次绘制影响的范围。</summary>
+        public Rect Bounds { get; }
+
+        /// <summary>
+        /// 这块效果不接收鼠标事件。
+        /// </summary>
+        /// <param name="p">鼠标位置。</param>
+        /// <returns>总是返回 false。</returns>
+        public bool HitTest(Point p)
+        {
+            return false;
+        }
+
+        /// <summary>
+        /// 判断和另一次绘制是否完全相同。相同的话框架可以跳过重画。
+        /// </summary>
+        /// <param name="other">另一次绘制。</param>
+        /// <returns>区域相同返回 true。</returns>
+        public bool Equals(ICustomDrawOperation? other)
+        {
+            return other is GlassEffect glass && glass._area == _area && glass.Bounds == Bounds;
+        }
+
+        /// <summary>
+        /// 没有需要释放的资源。
+        /// </summary>
+        public void Dispose()
+        {
+        }
+
+        /// <summary>
+        /// 执行绘制。
+        /// </summary>
+        /// <param name="context">底层画图工具。</param>
+        public void Render(ImmediateDrawingContext context)
+        {
+            ISkiaSharpApiLeaseFeature? feature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
+            if (feature == null)
+            {
+                // 没有用 Skia 画图（极少见）：不做模糊，面板本身的半透明底色仍然在。
+                return;
+            }
+
+            using ISkiaSharpApiLease lease = feature.Lease();
+            SKCanvas canvas = lease.SkCanvas;
+
+            SKRect rect = new SKRect((float)_area.Left, (float)_area.Top, (float)_area.Right, (float)_area.Bottom);
+            using SKRoundRect shape = new SKRoundRect(rect, PanelCornerRadius, PanelCornerRadius);
+            using SKImageFilter blur = SKImageFilter.CreateBlur(GlassBlur, GlassBlur);
+
+            // 先把画图范围限制在面板的圆角矩形里；
+            // 再开一个“图层”，让它把范围内已经画好的内容取出来、模糊后放回去。
+            canvas.Save();
+            canvas.ClipRoundRect(shape, SKClipOperation.Intersect, true);
+            canvas.SaveLayer(new SKCanvasSaveLayerRec { Backdrop = blur });
+            canvas.Restore();
+            canvas.Restore();
         }
     }
 

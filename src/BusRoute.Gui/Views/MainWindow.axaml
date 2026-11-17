@@ -8,107 +8,197 @@
         Width="1280" Height="800" MinWidth="900" MinHeight="560"
         Title="公交路线自动化选择系统">
 
-    <!-- 整个窗口分左右两栏：左边是查询面板，右边是地图。 -->
-    <Grid ColumnDefinitions="360,*">
+    <!-- 在输入框里按回车就查询。 -->
+    <Window.KeyBindings>
+        <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}" />
+    </Window.KeyBindings>
 
-        <!-- ============ 左栏：查询面板 ============ -->
-        <Border Grid.Column="0" Background="#151B2B" Padding="16">
+    <Window.Styles>
+        <!-- 输入卡里的两个输入框：去掉自带的边框和底色，由外面的卡片统一提供。 -->
+        <Style Selector="AutoCompleteBox.plain /template/ TextBox">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="4,8" />
+        </Style>
+        <Style Selector="AutoCompleteBox.plain /template/ TextBox /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+
+        <!-- 方案选项卡：横着排开的圆角小卡片，选中的那个加亮边。 -->
+        <Style Selector="ListBox.tabs ListBoxItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="3,0" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Background" Value="#14FFFFFF" />
+            <Setter Property="BorderBrush" Value="#22FFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="ListBox.tabs ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#334FC3F7" />
+            <Setter Property="BorderBrush" Value="#4FC3F7" />
+        </Style>
+
+        <!-- 透明按钮：对调按钮和“展开中间站”那一行用。 -->
+        <Style Selector=":is(Button).flat">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="4,2" />
+        </Style>
+        <Style Selector="ToggleButton.flat:checked /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+    </Window.Styles>
+
+    <!-- 地图铺满整个窗口，查询面板浮在它的左上方。Panel 里后写的控件盖在先写的上面。 -->
+    <Panel>
+
+        <!-- 地图是自己画的控件（Views/MapView.cs）。它需要的东西通过绑定传进去：
+             全部线路和站点（Service），以及要高亮的方案（SelectedPlan）。 -->
+        <views:MapView x:Name="Map"
+                       Service="{Binding Service}"
+                       Plan="{Binding SelectedPlan}" />
+
+        <!-- 右下角：数据概况 -->
+        <TextBlock Text="{Binding StatusText}" Foreground="#6B7690" FontSize="12"
+                   HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,12" />
+
+        <!-- ============ 悬浮的查询面板 ============ -->
+        <!-- 面板自己只有一层半透明的深色；后面那层模糊（毛玻璃）是地图控件画的，
+             面板的位置和大小由 MainWindow.axaml.cs 告诉地图。高度随内容变化，最高到窗口底部。 -->
+        <Border x:Name="SidePanel" Width="340" Margin="16"
+                HorizontalAlignment="Left" VerticalAlignment="Top"
+                CornerRadius="16" Padding="14" ClipToBounds="True"
+                Background="#8C10172A" BorderBrush="#30FFFFFF" BorderThickness="1"
+                BoxShadow="0 8 32 0 #80000000">
             <DockPanel>
 
-                <!-- 底部：数据概况 -->
-                <TextBlock DockPanel.Dock="Bottom" Text="{Binding StatusText}"
-                           Foreground="#6B7690" FontSize="12" Margin="0,12,0,0" />
+                <!-- 输入卡：起点和终点在同一张卡片里，左边两个圆点用一条细线连着。 -->
+                <Border DockPanel.Dock="Top" CornerRadius="12" Padding="10,2,6,2"
+                        Background="#14FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1">
+                    <Grid ColumnDefinitions="18,*,Auto" RowDefinitions="Auto,Auto">
+                        <Rectangle Grid.RowSpan="2" Width="1.5" Fill="#55FFFFFF"
+                                   HorizontalAlignment="Center" Margin="0,22" />
+                        <Ellipse Grid.Row="0" Width="9" Height="9" Fill="#4FC3F7" />
+                        <Ellipse Grid.Row="1" Width="9" Height="9" Fill="#FF8A65" />
 
-                <!-- 顶部：标题、起点终点输入框、查询按钮 -->
-                <StackPanel DockPanel.Dock="Top" Spacing="10">
-                    <TextBlock Text="公交路线查询" FontSize="20" FontWeight="SemiBold" />
-
-                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="8">
-                        <!-- 输入框文字一变就调用 SuggestStops，下拉列表里显示匹配的站名。
+                        <!-- 输入框文字一变就调用 StopSuggester，下拉列表里显示匹配的站名。
                              FilterMode="None" 表示控件自己不再过滤，完全用我们返回的结果和顺序。 -->
-                        <AutoCompleteBox Grid.Row="0" Grid.Column="0"
+                        <AutoCompleteBox Grid.Row="0" Grid.Column="1" Classes="plain"
                                          Text="{Binding FromText, Mode=TwoWay}"
                                          AsyncPopulator="{Binding StopSuggester}"
                                          FilterMode="None" MinimumPrefixLength="1"
+                                         DropDownClosed="OnStopPicked"
                                          PlaceholderText="起点站，输入站名或其中几个字" />
-                        <AutoCompleteBox Grid.Row="1" Grid.Column="0"
+                        <AutoCompleteBox Grid.Row="1" Grid.Column="1" Classes="plain"
                                          Text="{Binding ToText, Mode=TwoWay}"
                                          AsyncPopulator="{Binding StopSuggester}"
                                          FilterMode="None" MinimumPrefixLength="1"
-                                         PlaceholderText="终点站" />
-                        <Button Grid.Row="0" Grid.RowSpan="2" Grid.Column="1"
-                                Content="⇅" FontSize="18" VerticalAlignment="Center"
+                                         DropDownClosed="OnStopPicked"
+                                         PlaceholderText="终点站，按回车查询" />
+
+                        <Button Grid.RowSpan="2" Grid.Column="2" Classes="flat"
+                                Content="⇅" FontSize="17" Foreground="#9AA5BD" VerticalAlignment="Center"
                                 ToolTip.Tip="起点和终点对调"
                                 Command="{Binding SwapCommand}" />
                     </Grid>
+                </Border>
 
-                    <Button Content="查询" Classes="accent" IsDefault="True"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                            Command="{Binding SearchCommand}" />
+                <!-- 提示信息：没有内容时不占位置 -->
+                <TextBlock DockPanel.Dock="Top" Text="{Binding Message}" Foreground="#FF8A80"
+                           TextWrapping="Wrap" Margin="4,10,4,0"
+                           IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
-                    <!-- 提示信息：没有内容时不占位置 -->
-                    <TextBlock Text="{Binding Message}" Foreground="#FF8A80" TextWrapping="Wrap"
-                               IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <TextBlock Text="{Binding DirectText}" Foreground="#9AA5BD" TextWrapping="Wrap" FontSize="13"
-                               IsVisible="{Binding DirectText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                </StackPanel>
+                <!-- 方案选项卡：有几个不同的方案就有几个，平分宽度 -->
+                <ListBox DockPanel.Dock="Top" Classes="tabs" Margin="-3,10,-3,0" Background="Transparent"
+                         ItemsSource="{Binding Plans}" SelectedItem="{Binding SelectedPlan}"
+                         IsVisible="{Binding Plans.Count}">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Rows="1" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PlanViewModel">
+                            <StackPanel Margin="4,7" Spacing="1">
+                                <TextBlock Text="{Binding ShortLabel}" FontSize="12" Foreground="#B8C2D9"
+                                           HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding MinutesText}" FontSize="16" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
 
-                <!-- 中间：上面是待选方案，下面是选中方案的逐段详情，一起滚动 -->
-                <ScrollViewer Margin="0,12,0,0">
-                    <StackPanel Spacing="12">
+                <!-- 选中方案的详情，内容多了可以滚动 -->
+                <ScrollViewer Margin="0,14,0,0" IsVisible="{Binding SelectedPlan, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <StackPanel Margin="4,0">
 
-                        <!-- 待选方案：每个方案一张卡片，点一下选中 -->
-                        <ListBox ItemsSource="{Binding Plans}" SelectedItem="{Binding SelectedPlan}"
-                                 Background="Transparent">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate x:DataType="vm:PlanViewModel">
-                                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" Margin="0,4">
-                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding Label}"
-                                                   Foreground="#FFD54F" FontSize="12" />
-                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{Binding LinesText}"
-                                                   FontWeight="SemiBold" TextWrapping="Wrap" />
-                                        <TextBlock Grid.Row="2" Grid.Column="0" Text="{Binding SummaryText}"
-                                                   Foreground="#9AA5BD" FontSize="12" />
-                                        <TextBlock Grid.Row="0" Grid.RowSpan="3" Grid.Column="1"
-                                                   Text="{Binding TotalText}" FontSize="18" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" Margin="12,0,0,0" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
+                        <TextBlock Text="{Binding SelectedPlan.TotalText}" FontSize="20" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding SelectedPlan.SummaryText}" Foreground="#B8C2D9" FontSize="13"
+                                   Margin="0,2,0,0" />
+                        <TextBlock Text="{Binding DirectText}" Foreground="#6B7690" FontSize="12"
+                                   TextWrapping="Wrap" Margin="0,2,0,12" />
 
-                        <!-- 选中方案的逐段详情：左边一条和地图同色的竖线，右边是文字 -->
+                        <!-- 时间线：每一段乘车是一行，左边是和地图同色的竖线，线的顶端是上车（或换乘）的圆点。 -->
                         <ItemsControl ItemsSource="{Binding SelectedPlan.Segments}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:SegmentViewModel">
-                                    <Grid ColumnDefinitions="Auto,*" Margin="4,0,0,14">
-                                        <Border Grid.Column="0" Width="4" CornerRadius="2"
-                                                Background="{Binding Brush}" Margin="0,2,12,2" />
-                                        <StackPanel Grid.Column="1" Spacing="3">
-                                            <TextBlock Text="{Binding ActionText}" Foreground="#9AA5BD" FontSize="12" />
-                                            <TextBlock Text="{Binding LineName}" FontWeight="SemiBold"
-                                                       Foreground="{Binding Brush}" TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding RideText}" FontSize="13" />
-                                            <TextBlock Text="{Binding BusTimeText}" Foreground="#9AA5BD" FontSize="12" />
-                                            <TextBlock Text="{Binding StopsText}" Foreground="#6B7690" FontSize="12"
+                                    <Grid ColumnDefinitions="22,*">
+                                        <!-- 竖线从圆点中心开始，往下多伸出一点，接到下一行的圆点上。 -->
+                                        <Border Grid.Column="0" Width="4" CornerRadius="2" Background="{Binding Brush}"
+                                                HorizontalAlignment="Center" Margin="0,9,0,-9" />
+                                        <Ellipse Grid.Column="0" Width="12" Height="12" VerticalAlignment="Top" Margin="0,3,0,0"
+                                                 Fill="{Binding NodeFill}" Stroke="{Binding Brush}" StrokeThickness="2.5" />
+
+                                        <StackPanel Grid.Column="1" Margin="8,0,0,16" Spacing="3">
+                                            <TextBlock Text="{Binding BoardText}" Foreground="#B8C2D9" FontSize="13"
                                                        TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding ArriveText}" Foreground="#9AA5BD" FontSize="12" />
+                                            <TextBlock Text="{Binding LineName}" FontSize="16" FontWeight="SemiBold"
+                                                       Margin="0,4,0,0" />
+                                            <TextBlock Text="{Binding LineDirection}" Foreground="#6B7690" FontSize="12"
+                                                       TextWrapping="Wrap" />
+
+                                            <!-- “几站 · 几分钟 ▸”：点一下展开或收起中间站。 -->
+                                            <ToggleButton Classes="flat" Margin="-4,0,0,0"
+                                                          IsChecked="{Binding IsExpanded}"
+                                                          IsHitTestVisible="{Binding HasMiddleStops}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Text="{Binding RideText}" Foreground="#B8C2D9" FontSize="13" />
+                                                    <!-- 只坐一站时没有中间站，不显示箭头，也点不动。 -->
+                                                    <Panel IsVisible="{Binding HasMiddleStops}">
+                                                        <TextBlock Text="▸" Foreground="#6B7690" FontSize="12"
+                                                                   IsVisible="{Binding !IsExpanded}" />
+                                                        <TextBlock Text="▾" Foreground="#6B7690" FontSize="12"
+                                                                   IsVisible="{Binding IsExpanded}" />
+                                                    </Panel>
+                                                </StackPanel>
+                                            </ToggleButton>
+
+                                            <ItemsControl ItemsSource="{Binding MiddleStops}" IsVisible="{Binding IsExpanded}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <TextBlock Text="{Binding}" Foreground="#8892AB" FontSize="12"
+                                                                   Margin="0,2" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
                                         </StackPanel>
                                     </Grid>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
+                        <!-- 时间线的最后一行：下车 -->
+                        <Grid ColumnDefinitions="22,*">
+                            <Ellipse Grid.Column="0" Width="12" Height="12" VerticalAlignment="Top" Margin="0,3,0,0"
+                                     Fill="{Binding SelectedPlan.ArriveBrush}" />
+                            <TextBlock Grid.Column="1" Text="{Binding SelectedPlan.ArriveText}" Foreground="#B8C2D9"
+                                       FontSize="13" Margin="8,0,0,4" TextWrapping="Wrap" />
+                        </Grid>
                     </StackPanel>
                 </ScrollViewer>
             </DockPanel>
         </Border>
-
-        <!-- ============ 右栏：地图 ============ -->
-        <!-- 地图是自己画的控件（Views/MapView.cs）。它需要的两样东西通过绑定传进去：
-             全部线路和站点（Service），以及要高亮的方案（SelectedPlan）。 -->
-        <views:MapView Grid.Column="1"
-                       Service="{Binding Service}"
-                       Plan="{Binding SelectedPlan}" />
-    </Grid>
+    </Panel>
 </Window>

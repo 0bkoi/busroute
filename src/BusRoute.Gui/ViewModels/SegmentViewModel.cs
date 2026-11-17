@@ -5,12 +5,14 @@ using Avalonia.Media;
 using BusRoute.Core;
 using BusRoute.Core.Routing;
 
+using CommunityToolkit.Mvvm.ComponentModel;
+
 namespace BusRoute.Gui.ViewModels;
 
 /// <summary>
 /// 方案里的一段乘车（在一条线路上从上车坐到下车），整理成界面上直接显示的文字。
 /// </summary>
-public class SegmentViewModel
+public partial class SegmentViewModel : ViewModelBase
 {
     /// <summary>
     /// 由一段乘车生成显示内容。
@@ -27,34 +29,52 @@ public class SegmentViewModel
             names.Add(service.GetStopName(stopId));
         }
 
-        string boardAt = names[0];
         Brush = new SolidColorBrush(color);
-        LineName = segment.Line.Name;
-        ActionText = isFirst ? "从 " + boardAt + " 上车" : "在 " + boardAt + " 换乘";
-        RideText = "坐 " + (segment.StopIds.Count - 1) + " 站 · 约 " + segment.Minutes + " 分钟";
-        BusTimeText = "首班 " + segment.Line.FirstBus + "  末班 " + segment.Line.LastBus;
-        StopsText = string.Join(" → ", names);
-        ArriveText = "到 " + names[names.Count - 1] + " 下车";
+
+        // 时间线上的圆点：上车的站是实心的，换乘的站是白色空心的。
+        NodeFill = isFirst ? Brush : Brushes.White;
+        BoardText = names[0] + (isFirst ? " 上车" : " 换乘");
+        LineName = segment.Line.Name.Split('(', '（')[0];
+        LineDirection = "开往 " + service.GetStopName(segment.Line.StopIds[segment.Line.StopIds.Length - 1])
+            + " · 首班 " + segment.Line.FirstBus + " 末班 " + segment.Line.LastBus;
+        RideText = (segment.StopIds.Count - 1) + " 站 · " + segment.Minutes + " 分钟";
+        AlightName = names[names.Count - 1];
+
+        // 中间站：去掉上车站和下车站。
+        MiddleStops = names.GetRange(1, names.Count - 2);
     }
 
     /// <summary>这一段的颜色。</summary>
     public IBrush Brush { get; }
 
-    /// <summary>线路名。</summary>
-    public string LineName { get; }
+    /// <summary>时间线上圆点的填充色。</summary>
+    public IBrush NodeFill { get; }
 
     /// <summary>在哪上车，或者在哪换乘。</summary>
-    public string ActionText { get; }
+    public string BoardText { get; }
 
-    /// <summary>坐几站、约多少分钟。</summary>
+    /// <summary>线路编号，例如“D1路”。</summary>
+    public string LineName { get; }
+
+    /// <summary>线路的方向和首末班时间。</summary>
+    public string LineDirection { get; }
+
+    /// <summary>坐几站、多少分钟。</summary>
     public string RideText { get; }
 
-    /// <summary>这条线路的首末班时间。</summary>
-    public string BusTimeText { get; }
+    /// <summary>下车站的站名。</summary>
+    public string AlightName { get; }
 
-    /// <summary>依次经过的站名。</summary>
-    public string StopsText { get; }
+    /// <summary>上车站和下车站之间的中间站。</summary>
+    public List<string> MiddleStops { get; }
 
-    /// <summary>在哪下车。</summary>
-    public string ArriveText { get; }
+    /// <summary>有没有中间站。只坐一站时没有，就不显示展开按钮。</summary>
+    public bool HasMiddleStops
+    {
+        get { return MiddleStops.Count > 0; }
+    }
+
+    /// <summary>中间站是否展开显示。默认折叠，点一下“几站 · 几分钟”那一行展开。</summary>
+    [ObservableProperty]
+    public partial bool IsExpanded { get; set; }
 }

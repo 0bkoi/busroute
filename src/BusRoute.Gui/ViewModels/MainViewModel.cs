@@ -91,7 +91,18 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// 点“查询”按钮时执行：找到起点和终点对应的站点，算出待选方案。
+    /// 起点和终点都填了就查询，否则什么也不做。从下拉列表里选了一个站之后调用，省得再按一次回车。
+    /// </summary>
+    public void SearchIfReady()
+    {
+        if (!string.IsNullOrWhiteSpace(FromText) && !string.IsNullOrWhiteSpace(ToText))
+        {
+            Search();
+        }
+    }
+
+    /// <summary>
+    /// 按回车时执行：找到起点和终点对应的站点，算出待选方案。
     /// </summary>
     [RelayCommand]
     private void Search()
@@ -128,7 +139,7 @@ public partial class MainViewModel : ViewModelBase
 
         List<Line> direct = _service.FindDirectLines(from.Id, to.Id);
         DirectText = direct.Count == 0
-            ? "没有直达线路，以下是换乘方案"
+            ? "没有直达线路，需要换乘"
             : "直达线路：" + string.Join("、", direct.Select(line => line.Name.Split('(', '（')[0]).Distinct());
 
         foreach (PlanOption option in options)
@@ -148,6 +159,7 @@ public partial class MainViewModel : ViewModelBase
         string oldFrom = FromText;
         FromText = ToText;
         ToText = oldFrom;
+        SearchIfReady();
     }
 
     /// <summary>

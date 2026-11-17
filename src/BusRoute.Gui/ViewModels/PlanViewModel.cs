@@ -30,41 +30,50 @@ public class PlanViewModel
     public PlanViewModel(TransitService service, PlanOption option)
     {
         Itinerary = option.Itinerary;
-        Label = option.Label;
+
+        // 选项卡地方小，用短一点的说法。
+        ShortLabel = option.Label
+            .Replace("时间最短", "最快")
+            .Replace("换乘最少", "最少换乘")
+            .Replace("站数最少", "最少站")
+            .Replace(" / ", " · ");
+        MinutesText = Itinerary.TotalMinutes + "′";
         TotalText = Itinerary.TotalMinutes + " 分钟";
-        SummaryText = "换乘 " + Itinerary.TransferCount + " 次 · " + Itinerary.StopCount + " 站 · 等车 "
-            + Itinerary.WaitMinutes + " 分钟";
+        SummaryText = "换乘 " + Itinerary.TransferCount + " 次 · " + Itinerary.StopCount + " 站";
 
         Segments = new List<SegmentViewModel>();
-        List<string> lineNames = new List<string>();
         for (int i = 0; i < Itinerary.Segments.Count; i++)
         {
-            RideSegment segment = Itinerary.Segments[i];
             Color color = SegmentColors[i % SegmentColors.Length];
-            Segments.Add(new SegmentViewModel(service, segment, i == 0, color));
-
-            // 线路全名带着起终点，太长；方案卡片上只显示括号前面的编号部分。
-            lineNames.Add(segment.Line.Name.Split('(', '（')[0]);
+            Segments.Add(new SegmentViewModel(service, Itinerary.Segments[i], i == 0, color));
         }
 
-        LinesText = string.Join(" → ", lineNames);
+        SegmentViewModel last = Segments[Segments.Count - 1];
+        ArriveText = last.AlightName + " 下车";
+        ArriveBrush = last.Brush;
     }
 
     /// <summary>Core 算出的乘车方案，地图画路线时用它。</summary>
     public Itinerary Itinerary { get; }
 
-    /// <summary>标签，例如“时间最短”。</summary>
-    public string Label { get; }
+    /// <summary>选项卡上的短标签，例如“最快”。</summary>
+    public string ShortLabel { get; }
+
+    /// <summary>选项卡上的分钟数，例如“86′”。</summary>
+    public string MinutesText { get; }
 
     /// <summary>预估总耗时。</summary>
     public string TotalText { get; }
 
-    /// <summary>依次乘坐的线路，例如“D1路 → 28路”。</summary>
-    public string LinesText { get; }
-
-    /// <summary>换乘次数、站数、等车时间。</summary>
+    /// <summary>换乘次数和站数。</summary>
     public string SummaryText { get; }
 
     /// <summary>方案的各段乘车。</summary>
     public List<SegmentViewModel> Segments { get; }
+
+    /// <summary>时间线最后一行：在哪下车。</summary>
+    public string ArriveText { get; }
+
+    /// <summary>时间线最后一个圆点的颜色，和最后一段相同。</summary>
+    public IBrush ArriveBrush { get; }
 }
