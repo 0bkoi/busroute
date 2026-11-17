@@ -196,6 +196,8 @@ public sealed class TransitDatabase : IDisposable
     /// <param name="minutesToNext">相邻两站之间的预估分钟数。</param>
     /// <param name="path">线路沿道路走过的形状，只用来画图；没有时可以不给。</param>
     /// <param name="stopPoints">这条线路在每一站实际停靠的站台位置，只用来画图；没有时可以不给。</param>
+    /// <param name="mode">交通方式，默认是公交。</param>
+    /// <param name="color">线路的官方颜色；没有时为空字符串。</param>
     /// <returns>新线路的编号。</returns>
     /// <exception cref="InvalidOperationException">线路名已存在时抛出。</exception>
     /// <exception cref="ArgumentException">线路数据不合法时抛出。</exception>
@@ -206,7 +208,9 @@ public sealed class TransitDatabase : IDisposable
         int[] stopIds,
         int[] minutesToNext,
         GeoPoint[]? path = null,
-        GeoPoint[]? stopPoints = null)
+        GeoPoint[]? stopPoints = null,
+        TransitMode mode = TransitMode.Bus,
+        string color = "")
     {
         if (FindLineByName(name) != null)
         {
@@ -214,17 +218,19 @@ public sealed class TransitDatabase : IDisposable
         }
 
         // 借用 Line 的构造函数检查数据是否合法，不合法会在这里抛出异常。
-        Line checkedLine = new Line(0, name, firstBus, lastBus, stopIds, minutesToNext, path, stopPoints);
+        Line checkedLine = new Line(0, name, firstBus, lastBus, stopIds, minutesToNext, path, stopPoints, mode, color);
 
         // 事务：线路和它的站点序列要么都写进去，要么都不写。
         // 如果已经在批量操作里，就用批量操作的事务，不再另开。
         using SqliteTransaction? transaction = _batch == null ? _connection.BeginTransaction() : null;
 
         using SqliteCommand command = CreateCommand(
-            "INSERT INTO lines (name, first_bus, last_bus) VALUES ($name, $first, $last)");
+            "INSERT INTO lines (name, first_bus, last_bus, mode, color) VALUES ($name, $first, $last, $mode, $color)");
         command.Parameters.AddWithValue("$name", name);
         command.Parameters.AddWithValue("$first", firstBus);
         command.Parameters.AddWithValue("$last", lastBus);
+        command.Parameters.AddWithValue("$mode", (int)mode);
+        command.Parameters.AddWithValue("$color", color);
         command.ExecuteNonQuery();
         int lineId = GetLastInsertId();
 
@@ -240,29 +246,22 @@ public sealed class TransitDatabase : IDisposable
     /// <returns>线路列表。</returns>
     public List<Line> GetLines()
     {
-        // 先读出每条线路的基本信息。
-        List<int> ids = new List<int>();
-        List<string> names = new List<string>();
-        List<string> firstBuses = new List<string>();
-        List<string> lastBuses = new List<string>();
-
-        using (SqliteCommand command = CreateCommand("SELECT id, name, first_bus, last_bus FROM lines ORDER BY id"))
+        // 先读出每条线路的基本信息（不含站点序列）。
+        List<LineRow> basics = new List<LineRow>();
+        using (SqliteCommand command = CreateCommand(LineColumns + " ORDER BY id"))
         using (SqliteDataReader reader = command.ExecuteReader())
         {
             while (reader.Read())
             {
-                ids.Add(reader.GetInt32(0));
-                names.Add(reader.GetString(1));
-                firstBuses.Add(reader.GetString(2));
-                lastBuses.Add(reader.GetString(3));
+                basics.Add(ReadLineBasics(reader));
             }
         }
 
-        // 再逐条读出站点序列和形状，组装成 Line 对象。
+        // 再逐条读出站点序列和形状，组装成完整的 Line 对象。
         List<Line> lines = new List<Line>();
-        for (int i = 0; i < ids.Count; i++)
+        for (int i = 0; i < basics.Count; i++)
         {
-            lines.Add(ReadLine(ids[i], names[i], firstBuses[i], lastBuses[i]));
+            lines.Add(ReadLine(basics[i]));
         }
 
         return lines;
@@ -275,11 +274,8 @@ public sealed class TransitDatabase : IDisposable
     /// <returns>找到的线路；不存在时返回 null。</returns>
     public Line? FindLineByName(string name)
     {
-        int id;
-        string firstBus;
-        string lastBus;
-
-        using (SqliteCommand command = CreateCommand("SELECT id, first_bus, last_bus FROM lines WHERE name = $name"))
+        LineRow basics;
+        using (SqliteCommand command = CreateCommand(LineColumns + " WHERE name = $name"))
         {
             command.Parameters.AddWithValue("$name", name);
             using SqliteDataReader reader = command.ExecuteReader();
@@ -288,12 +284,10 @@ public sealed class TransitDatabase : IDisposable
                 return null;
             }
 
-            id = reader.GetInt32(0);
-            firstBus = reader.GetString(1);
-            lastBus = reader.GetString(2);
+            basics = ReadLineBasics(reader);
         }
 
-        return ReadLine(id, name, firstBus, lastBus);
+        return ReadLine(basics);
     }
 
     /// <summary>
@@ -306,10 +300,12 @@ public sealed class TransitDatabase : IDisposable
         using SqliteTransaction? transaction = _batch == null ? _connection.BeginTransaction() : null;
 
         using SqliteCommand command = CreateCommand(
-            "UPDATE lines SET name = $name, first_bus = $first, last_bus = $last WHERE id = $id");
+            "UPDATE lines SET name = $name, first_bus = $first, last_bus = $last, mode = $mode, color = $color WHERE id = $id");
         command.Parameters.AddWithValue("$name", line.Name);
         command.Parameters.AddWithValue("$first", line.FirstBus);
         command.Parameters.AddWithValue("$last", line.LastBus);
+        command.Parameters.AddWithValue("$mode", (int)line.Mode);
+        command.Parameters.AddWithValue("$color", line.Color);
         command.Parameters.AddWithValue("$id", line.Id);
         if (command.ExecuteNonQuery() == 0)
         {
@@ -497,6 +493,10 @@ public sealed class TransitDatabase : IDisposable
         AddColumnIfMissing("line_stops", "lat", "REAL");
         AddColumnIfMissing("line_stops", "lon", "REAL");
 
+        // 交通方式（0 公交，1 地铁）和线路的官方颜色。旧版本建的库没有这两列，补上；旧数据都是公交、没有颜色。
+        AddColumnIfMissing("lines", "mode", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing("lines", "color", "TEXT NOT NULL DEFAULT ''");
+
         // 线路形状表：线路 line_id 沿道路走过的第 seq 个点的经纬度。只用来画图。
         // 结构和 line_stops 一样，一个点一行；删除线路时它的形状也一起删除。
         Execute(
@@ -623,16 +623,33 @@ public sealed class TransitDatabase : IDisposable
         return path.ToArray();
     }
 
+    /// <summary>读线路基本信息的查询语句，后面再接 WHERE 或 ORDER BY。列的顺序和 <see cref="ReadLineBasics"/> 对应。</summary>
+    private const string LineColumns = "SELECT id, name, first_bus, last_bus, mode, color FROM lines";
+
     /// <summary>
-    /// 读出一条线路的站点序列和形状，组装成 Line 对象。
+    /// 从查询结果的当前行读出线路的基本信息（lines 表的一行）。
     /// </summary>
-    /// <param name="id">线路编号。</param>
-    /// <param name="name">线路名。</param>
-    /// <param name="firstBus">首班车时间。</param>
-    /// <param name="lastBus">末班车时间。</param>
-    /// <returns>完整的线路对象。</returns>
-    private Line ReadLine(int id, string name, string firstBus, string lastBus)
+    /// <param name="reader">按 <see cref="LineColumns"/> 查出的结果。</param>
+    /// <returns>线路的基本信息。</returns>
+    private static LineRow ReadLineBasics(SqliteDataReader reader)
     {
+        return new LineRow(
+            reader.GetInt32(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            reader.GetString(3),
+            (TransitMode)reader.GetInt32(4),
+            reader.GetString(5));
+    }
+
+    /// <summary>
+    /// 读出一条线路的站点序列和形状，和基本信息一起组装成完整的 Line 对象。
+    /// </summary>
+    /// <param name="basics">线路的基本信息（编号、名字、首末班、交通方式、颜色）。</param>
+    /// <returns>完整的线路对象。</returns>
+    private Line ReadLine(LineRow basics)
+    {
+        int id = basics.Id;
         List<int> stopIds = new List<int>();
         List<int> minutes = new List<int>();
         List<GeoPoint> points = new List<GeoPoint>();
@@ -664,7 +681,17 @@ public sealed class TransitDatabase : IDisposable
         }
 
         GeoPoint[]? stopPoints = allPoints ? points.ToArray() : null;
-        return new Line(id, name, firstBus, lastBus, stopIds.ToArray(), minutes.ToArray(), ReadLineShape(id), stopPoints);
+        return new Line(
+            id,
+            basics.Name,
+            basics.FirstBus,
+            basics.LastBus,
+            stopIds.ToArray(),
+            minutes.ToArray(),
+            ReadLineShape(id),
+            stopPoints,
+            basics.Mode,
+            basics.Color);
     }
 
     /// <summary>
@@ -711,4 +738,15 @@ public sealed class TransitDatabase : IDisposable
         using SqliteCommand command = CreateCommand(sql);
         command.ExecuteNonQuery();
     }
+
+    /// <summary>
+    /// lines 表的一行：线路的基本信息，不含站点序列和形状。
+    /// </summary>
+    /// <param name="Id">线路编号。</param>
+    /// <param name="Name">线路名。</param>
+    /// <param name="FirstBus">首班车时间。</param>
+    /// <param name="LastBus">末班车时间。</param>
+    /// <param name="Mode">交通方式。</param>
+    /// <param name="Color">官方颜色。</param>
+    private sealed record LineRow(int Id, string Name, string FirstBus, string LastBus, TransitMode Mode, string Color);
 }

@@ -87,6 +87,37 @@ public sealed class LineFileTests : IDisposable
     }
 
     [Fact]
+    public void ModeAndColorAreImportedAndExported()
+    {
+        // 写了 mode 和 color 的是地铁；没写的是公交、没有颜色。导出再导入后不变。
+        File.WriteAllText(_jsonPath, """
+            { "lines": [ { "name": "地铁1号线(甲--乙)", "mode": "metro", "color": "#01A2E2",
+                "stops": [ { "name": "甲(地铁站)", "lat": 32.0, "lon": 118.0 },
+                           { "name": "乙(地铁站)", "lat": 32.0, "lon": 118.03 } ] },
+                         { "name": "9路(甲--乙)",
+                "stops": [ { "name": "甲", "lat": 32.0, "lon": 118.0 },
+                           { "name": "乙", "lat": 32.0, "lon": 118.03 } ] } ] }
+            """);
+        Assert.Equal(2, LineFile.Import(_db, _jsonPath).LinesAdded);
+
+        Line metro = _db.FindLineByName("地铁1号线(甲--乙)")!;
+        Line bus = _db.FindLineByName("9路(甲--乙)")!;
+        Assert.Equal(TransitMode.Metro, metro.Mode);
+        Assert.Equal("#01A2E2", metro.Color);
+        Assert.Equal(TransitMode.Bus, bus.Mode);
+        Assert.Equal("", bus.Color);
+
+        // 地铁站名字不同，不会和同一位置的公交站合并成一个站。
+        Assert.NotEqual(metro.StopIds[0], bus.StopIds[0]);
+
+        LineFile.Export(_db, _jsonPath);
+        _db.ClearTransitData();
+        LineFile.Import(_db, _jsonPath);
+        Assert.Equal(TransitMode.Metro, _db.FindLineByName("地铁1号线(甲--乙)")!.Mode);
+        Assert.Equal("#01A2E2", _db.FindLineByName("地铁1号线(甲--乙)")!.Color);
+    }
+
+    [Fact]
     public void AdjacentSameNameStopsAreMergedAndTimeIsKept()
     {
         File.WriteAllText(_jsonPath, """

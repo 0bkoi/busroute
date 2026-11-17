@@ -1,3 +1,4 @@
+using BusRoute.Core.Model;
 using BusRoute.Core.Routing;
 
 using Xunit;
@@ -49,6 +50,25 @@ public class RouteOptionsTests
 
         Assert.True(options.TryGetCost(new Edge(0, 4, EdgeKind.Walk, 300), out _));
         Assert.False(options.TryGetCost(new Edge(0, 5, EdgeKind.Walk, 301), out _));
+    }
+
+    /// <summary>
+    /// 不让坐的车：上车边不能走；乘车边不受影响（不上车就坐不到）。
+    /// </summary>
+    [Fact]
+    public void DisallowedModeCannotBeBoarded()
+    {
+        Edge metroBoard = new Edge(0, 5, EdgeKind.Board, 0, TransitMode.Metro);
+        Edge busBoard = new Edge(0, 5, EdgeKind.Board, 0, TransitMode.Bus);
+
+        RouteOptions busOnly = new RouteOptions { UseMetro = false };
+        Assert.False(busOnly.TryGetCost(metroBoard, out _));
+        Assert.True(busOnly.TryGetCost(busBoard, out _));
+        Assert.True(busOnly.TryGetCost(new Edge(0, 2, EdgeKind.Ride), out _));
+
+        RouteOptions metroOnly = new RouteOptions { UseBus = false };
+        Assert.True(metroOnly.TryGetCost(metroBoard, out _));
+        Assert.False(metroOnly.TryGetCost(busBoard, out _));
     }
 
     /// <summary>

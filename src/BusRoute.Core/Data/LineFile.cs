@@ -7,7 +7,7 @@ namespace BusRoute.Core.Data;
 /// <summary>
 /// 本系统自己的线路文件（JSON 格式）的读和写。文件的结构是：
 /// <code>
-/// { "lines": [ { "name": "线路名", "firstBus": "06:00", "lastBus": "22:00",
+/// { "lines": [ { "name": "线路名", "mode": "metro", "color": "#01A2E2", "firstBus": "06:00", "lastBus": "22:00",
 ///                "stops": [ { "name": "站名", "lat": 纬度, "lon": 经度 }, ... ],
 ///                "minutesToNext": [ 相邻两站的分钟数, ... ],
 ///                "path": [ [经度, 纬度], ... ] } ] }
@@ -15,6 +15,7 @@ namespace BusRoute.Core.Data;
 /// 其中 minutesToNext 可以换成 metersToNext（相邻两站沿道路的米数），导入时按平均车速换算成分钟；
 /// 两者都没有时按站点的经纬度估算。firstBus 和 lastBus 可以省略，省略时用默认值。
 /// path 是线路沿道路走过的形状，只用来画图，可以省略。
+/// mode 是交通方式，"metro" 表示地铁，省略时是公交；color 是线路的官方颜色，可以省略。
 /// </summary>
 public static class LineFile
 {
@@ -61,6 +62,16 @@ public static class LineFile
             Line line = lines[l];
             writer.WriteStartObject();
             writer.WriteString("name", line.Name);
+            if (line.Mode == TransitMode.Metro)
+            {
+                writer.WriteString("mode", "metro");
+            }
+
+            if (line.Color.Length > 0)
+            {
+                writer.WriteString("color", line.Color);
+            }
+
             writer.WriteString("firstBus", line.FirstBus);
             writer.WriteString("lastBus", line.LastBus);
 
@@ -280,10 +291,13 @@ public static class LineFile
 
         string firstBus = GetString(line, "firstBus") ?? OsmImporter.DefaultFirstBus;
         string lastBus = GetString(line, "lastBus") ?? OsmImporter.DefaultLastBus;
+        TransitMode mode = GetString(line, "mode") == "metro" ? TransitMode.Metro : TransitMode.Bus;
+        string color = GetString(line, "color") ?? "";
 
         try
         {
-            database.AddLine(name, firstBus, lastBus, stopIds, keptMinutes.ToArray(), GetPath(line), allHavePosition ? stopPoints : null);
+            database.AddLine(
+                name, firstBus, lastBus, stopIds, keptMinutes.ToArray(), GetPath(line), allHavePosition ? stopPoints : null, mode, color);
             result.LinesAdded++;
         }
         catch (ArgumentException)

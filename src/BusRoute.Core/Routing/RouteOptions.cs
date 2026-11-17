@@ -1,3 +1,5 @@
+using BusRoute.Core.Model;
+
 namespace BusRoute.Core.Routing;
 
 /// <summary>
@@ -35,6 +37,12 @@ public sealed record RouteOptions
     /// <summary>每一段步行最多走多少米。超过的步行边当作没有，所以改它不用重新建图。</summary>
     public int MaxWalkMeters { get; init; }
 
+    /// <summary>能不能坐公交。</summary>
+    public bool UseBus { get; init; } = true;
+
+    /// <summary>能不能坐地铁。</summary>
+    public bool UseMetro { get; init; } = true;
+
     /// <summary>
     /// 走一条边的代价。代价 = 分钟数 + 按策略和边的种类加上的附加代价：
     /// <list type="table">
@@ -49,12 +57,18 @@ public sealed record RouteOptions
     /// </summary>
     /// <param name="edge">要走的边。</param>
     /// <param name="cost">代价，越小越好。</param>
-    /// <returns>这条边能走返回 true；步行边超过了步行上限返回 false。</returns>
+    /// <returns>这条边能走返回 true；步行边超过了步行上限、或者上的是不让坐的车，返回 false。</returns>
     public bool TryGetCost(Edge edge, out long cost)
     {
+        cost = 0;
         if (edge.Kind == EdgeKind.Walk && edge.Meters > MaxWalkMeters)
         {
-            cost = 0;
+            return false;
+        }
+
+        // 不让坐的车：只要不上车就坐不了，所以只看上车边。
+        if (edge.Kind == EdgeKind.Board && !(edge.Mode == TransitMode.Metro ? UseMetro : UseBus))
+        {
             return false;
         }
 

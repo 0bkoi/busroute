@@ -168,6 +168,22 @@ public class TransitGraphTests
     }
 
     [Fact]
+    public void MetroUsesMetroSpeedAndWait()
+    {
+        // 录入的 7 分钟按标准车速估算；地铁车速是标准的两倍，就是 3.5 分钟，四舍五入为 4。等车用地铁的值。
+        Line metro = new Line(1, "地铁1号线", "06:00", "22:00", new int[] { 1, 2 }, new int[] { 7 }, mode: TransitMode.Metro);
+        TravelSpeeds speeds = new TravelSpeeds { MetroKmh = TravelSpeeds.StandardBusKmh * 2, MetroWaitMinutes = 3 };
+        StoredTravelTime time = new StoredTravelTime(speeds);
+
+        Assert.Equal(4, time.GetRideMinutes(metro, 0));
+        Assert.Equal(3, time.GetWaitMinutes(1, metro));
+
+        // 上车边带着地铁这种方式，规划时才能按方式过滤。
+        TransitGraph graph = new TransitGraph(new Line[] { metro }, time);
+        Assert.Contains(graph.GetEdges(graph.DepartNode(1)), e => e.Kind == EdgeKind.Board && e.Mode == TransitMode.Metro);
+    }
+
+    [Fact]
     public void WalkMinutesFollowWalkSpeed()
     {
         StoredTravelTime slow = new StoredTravelTime(new TravelSpeeds { WalkMetersPerMinute = 50 });

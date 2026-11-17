@@ -179,6 +179,23 @@ public sealed class TransitDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void ModeAndColorAreStoredAndUpdated()
+    {
+        int a = _db.AddStop("方式站甲", 32.0, 118.7);
+        int b = _db.AddStop("方式站乙", 32.1, 118.8);
+
+        int id = _db.AddLine("地铁测试线", "06:00", "22:00", new int[] { a, b }, new int[] { 3 }, mode: TransitMode.Metro, color: "#C5003E");
+        Line line = _db.FindLineByName("地铁测试线")!;
+        Assert.Equal(TransitMode.Metro, line.Mode);
+        Assert.Equal("#C5003E", line.Color);
+
+        Assert.True(_db.UpdateLine(new Line(id, line.Name, "06:00", "22:00", line.StopIds, line.MinutesToNext, mode: TransitMode.Bus)));
+        Line changed = _db.GetLines().Find(l => l.Id == id)!;
+        Assert.Equal(TransitMode.Bus, changed.Mode);
+        Assert.Equal("", changed.Color);
+    }
+
+    [Fact]
     public void LineShapeIsStoredUpdatedAndDeletedWithTheLine()
     {
         int a = _db.AddStop("形状站甲", 32.0, 118.7);

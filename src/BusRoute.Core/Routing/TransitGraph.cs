@@ -195,7 +195,7 @@ public class TransitGraph
                 {
                     int wait = timeSource.GetWaitMinutes(lines[l].StopIds[p], lines[l]);
                     int ride = timeSource.GetRideMinutes(lines[l], p);
-                    _edges[DepartNodeOf(station)].Add(new Edge(node + 1, wait + ride, EdgeKind.Board));
+                    _edges[DepartNodeOf(station)].Add(new Edge(node + 1, wait + ride, EdgeKind.Board, 0, lines[l].Mode));
                 }
             }
         }

@@ -335,7 +335,7 @@ internal static class AdminMenu
             return;
         }
 
-        service.Database.UpdateLine(new Line(line.Id, name, firstBus, lastBus, stopIds, minutes, path, stopPoints));
+        service.Database.UpdateLine(new Line(line.Id, name, firstBus, lastBus, stopIds, minutes, path, stopPoints, line.Mode, line.Color));
         Ui.Success("线路已修改。");
     }
 

@@ -196,20 +196,35 @@ def format_time(text):
     return None
 
 
+def is_metro(busline):
+    """是不是地铁（高德把地铁和市域快线的类型写成“地铁”）。"""
+    kind = busline.get("type")
+    return isinstance(kind, str) and ("地铁" in kind or "轨道" in kind)
+
+
 def convert(busline):
-    """把接口返回的一条线路整理成线路文件里的一项；数据不完整时返回 None。"""
+    """把接口返回的一条线路整理成线路文件里的一项；数据不完整时返回 None。
+
+    地铁线路加上 "mode": "metro" 和官方颜色；地铁站名后面加“(地铁站)”，
+    这样不会和同名的公交站合并成一个站（地铁和公交之间靠步行换乘）。
+    """
     stops = busline.get("busstops") or []
     if len(stops) < 2:
         return None
 
+    metro = is_metro(busline)
+    suffix = "(地铁站)" if metro else ""
     coordinates = [parse_point(s["location"]) for s in stops]
-    line = {
-        "name": busline["name"],
-        "stops": [
-            {"name": s["name"], "lat": c[1], "lon": c[0]} for s, c in zip(stops, coordinates)
-        ],
-        "metersToNext": meters_between_stops(coordinates, busline.get("polyline") or ""),
-    }
+    line = {"name": busline["name"]}
+    if metro:
+        line["mode"] = "metro"
+        color = busline.get("uicolor")
+        if isinstance(color, str) and re.fullmatch(r"[0-9A-Fa-f]{6}", color):
+            line["color"] = "#" + color.upper()
+    line["stops"] = [
+        {"name": s["name"] + suffix, "lat": c[1], "lon": c[0]} for s, c in zip(stops, coordinates)
+    ]
+    line["metersToNext"] = meters_between_stops(coordinates, busline.get("polyline") or "")
 
     # 线路沿道路走过的形状，只用来画图。原始折线每条线路有几百个点，抽稀到偏差不超过 5 米。
     polyline = [parse_point(p) for p in (busline.get("polyline") or "").split(";") if p]
@@ -225,16 +240,14 @@ def convert(busline):
 
 
 def collect(data, lines):
-    """把一次响应里的南京公交线路都收进 lines（按线路编号去重）。
+    """把一次响应里的南京公交和地铁线路都收进 lines（按线路编号去重）。
 
     接口是模糊匹配：查 "20路" 还会返回 "20路区间"、"B20路"、"D20路" 等。
     这些也都是真实线路，全部保留，一次请求就能多拿几条。
+    只收正在运营的（status 为 1），在建、未开通的地铁线路不要。
     """
     for busline in data.get("buslines") or []:
-        kind = busline.get("type")
         if busline.get("citycode") != CITY_CODE or busline.get("status") != "1":
-            continue
-        if isinstance(kind, str) and ("地铁" in kind or "轨道" in kind):
             continue
         if busline["id"] not in lines:
             line = convert(busline)
@@ -247,7 +260,8 @@ def main():
 
     # 第一步：把已缓存的响应全部读进来，不花任何请求。
     lines = {}
-    for cache in sorted(CACHE_DIR.glob("*.json")):
+    # 地铁线路的响应在 metro 子目录里（按“地铁1号线”这样的关键字查的）。
+    for cache in sorted(CACHE_DIR.glob("*.json")) + sorted(CACHE_DIR.glob("metro/*.json")):
         collect(json.loads(cache.read_text(encoding="utf-8")), lines)
     print(f"缓存里已有 {len(lines)} 条线路", flush=True)
 
