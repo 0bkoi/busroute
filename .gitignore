@@ -486,3 +486,6 @@ $RECYCLE.BIN/
 
 # 高德接口的原始响应缓存，只在下载数据时用
 data/amap-cache/
+
+# 底图瓦片的本地缓存
+tiles/

@@ -20,12 +20,12 @@ using SkiaSharp;
 namespace BusRoute.Gui.Views;
 
 /// <summary>
-/// 线网地图：自己画的控件，没有底图。把所有线路按站点的经纬度画成细线，
-/// 选中的乘车方案用粗的彩色线画在上面。支持滚轮缩放和按住拖动。
+/// 线网地图：自己画的控件。最下面是底图（<see cref="TileLayer"/>），上面把所有线路画成细线，
+/// 选中的乘车方案用粗的彩色线画在最上面。支持滚轮缩放和按住拖动。
 /// <para>
 /// 整个控件只有两步换算：
-/// 经纬度 → 平面坐标（<see cref="ToWorld"/>，固定不变），
-/// 平面坐标 → 屏幕像素（乘以 <see cref="_scale"/> 再加 <see cref="_offset"/>）。
+/// 经纬度 → 世界坐标（<see cref="Project"/>，固定不变），
+/// 世界坐标 → 屏幕像素（乘以 <see cref="_scale"/> 再加 <see cref="_offset"/>）。
 /// 缩放就是改 _scale，拖动就是改 _offset，改完让框架重新调用 <see cref="Render"/>。
 /// </para>
 /// </summary>
@@ -49,46 +49,52 @@ public class MapView : Control
     /// <summary>毛玻璃的模糊程度，数值越大越模糊。</summary>
     private const float GlassBlur = 14;
 
-    /// <summary>平面坐标的原点（南京市中心附近）。坐标取相对于它的差值，数值小，画图时精度高。</summary>
-    private const double OriginLongitude = 118.78;
+    /// <summary>刚打开时的缩放级别（和底图瓦片的级别是同一个意思），11.5 级正好看到南京主城。</summary>
+    private const double InitialZoom = 11.5;
 
-    /// <summary>平面坐标原点的纬度。</summary>
-    private const double OriginLatitude = 32.06;
+    /// <summary>最小的缩放级别。</summary>
+    private const double MinZoom = 8;
 
-    /// <summary>
-    /// 经度方向的压缩系数。同样是 1 度，经度方向的实际距离比纬度方向短，
-    /// 在南京的纬度上约是 cos(32°) ≈ 0.85 倍。不乘这个系数，地图会被横向拉宽。
-    /// </summary>
-    private static readonly double LongitudeFactor = Math.Cos(OriginLatitude * Math.PI / 180);
+    /// <summary>最大的缩放级别。</summary>
+    private const double MaxZoom = 18;
 
-    /// <summary>刚打开时，窗口高度对应多少度纬度（0.3 度约 33 公里，正好看到主城）。</summary>
-    private const double InitialLatitudeSpan = 0.3;
+    /// <summary>自动对准路线时最多放大到这一级，免得很短的路线被放得过大。</summary>
+    private const double MaxFitZoom = 16;
 
-    /// <summary>比例小于这个值时不画站点圆点（看全城时站点太密）。单位：像素/度。</summary>
-    private const double ShowStopsScale = 9000;
+    /// <summary>缩放级别小于这个值时不画站点圆点（看全城时站点太密）。</summary>
+    private const double ShowStopsZoom = 13.5;
 
     /// <summary>屏幕里的站点不超过这个数时才显示站名，否则文字会叠在一起。</summary>
     private const int MaxLabeledStops = 60;
 
+    /// <summary>世界坐标的原点：南京市中心。坐标取相对于它的差值，数值小，画图时精度高。</summary>
+    private static readonly Point Origin = Mercator(32.06, 118.78);
+
     private static readonly IBrush BackgroundBrush = new SolidColorBrush(Color.Parse("#0B1020"));
-    private static readonly IBrush NetworkBrush = new SolidColorBrush(Color.Parse("#2F3D63"));
-    private static readonly IBrush DimNetworkBrush = new SolidColorBrush(Color.Parse("#1B2440"));
-    private static readonly IBrush StopBrush = new SolidColorBrush(Color.Parse("#5C6C99"));
-    private static readonly IBrush LabelBrush = new SolidColorBrush(Color.Parse("#9AA5BD"));
+    private static readonly IBrush NetworkBrush = new SolidColorBrush(Color.Parse("#B34C6FB5"));
+    private static readonly IBrush DimNetworkBrush = new SolidColorBrush(Color.Parse("#593A5488"));
+    private static readonly IBrush StopBrush = new SolidColorBrush(Color.Parse("#8FA6DD"));
+    private static readonly IBrush LabelBrush = new SolidColorBrush(Color.Parse("#C5CEE0"));
     private static readonly IBrush LabelBackBrush = new SolidColorBrush(Color.Parse("#CC0B1020"));
     private static readonly IBrush OutlineBrush = new SolidColorBrush(Color.Parse("#0B1020"));
     private static readonly Typeface LabelTypeface = new Typeface(FontFamily.Default);
 
-    /// <summary>所有线路合成的一个图形（平面坐标）。数据不变它就不变，只建一次。</summary>
+    /// <summary>底图。</summary>
+    private readonly TileLayer _tiles;
+
+    /// <summary>所有线路合成的一个图形（世界坐标）。数据不变它就不变，只建一次。</summary>
     private StreamGeometry? _network;
 
-    /// <summary>站点编号到站点的映射，画方案时由编号查位置。</summary>
-    private Dictionary<int, Stop> _stopById = new Dictionary<int, Stop>();
+    /// <summary>每个有位置的站点的世界坐标，按站点编号查。</summary>
+    private Dictionary<int, Point> _stopPositions = new Dictionary<int, Point>();
 
-    /// <summary>比例：平面坐标的 1 个单位（1 度纬度）对应多少像素。</summary>
+    /// <summary>选中方案的每一段在世界坐标里的形状（沿着道路的一串点）。方案一换就重新算。</summary>
+    private List<List<Point>> _planShapes = new List<List<Point>>();
+
+    /// <summary>比例：世界坐标的 1 个单位（整个世界的宽度）对应多少像素。</summary>
     private double _scale = 1;
 
-    /// <summary>偏移：平面坐标原点画在屏幕上的位置。</summary>
+    /// <summary>偏移：世界坐标原点画在屏幕上的位置。</summary>
     private Point _offset;
 
     /// <summary>是否已经设置过初始视野。要等控件有了大小才能设置。</summary>
@@ -102,7 +108,7 @@ public class MapView : Control
 
     static MapView()
     {
-        // 这两个属性一变，框架就自动重新调用 Render。
+        // 这几个属性一变，框架就自动重新调用 Render。
         AffectsRender<MapView>(ServiceProperty, PlanProperty, PanelAreaProperty);
     }
 
@@ -113,6 +119,9 @@ public class MapView : Control
     {
         // 画到控件范围外面的部分裁掉。
         ClipToBounds = true;
+
+        // 底图的瓦片是在后台取的，取到一张就重画一次。
+        _tiles = new TileLayer(InvalidateVisual);
     }
 
     /// <summary>公交服务。</summary>
@@ -136,44 +145,56 @@ public class MapView : Control
         set { SetValue(PanelAreaProperty, value); }
     }
 
+    /// <summary>当前的缩放级别，由比例换算而来：每大 1 级，画面放大一倍。</summary>
+    private double Zoom
+    {
+        get { return Math.Log2(_scale / TileLayer.TileSize); }
+    }
+
     // ------------------------------------------------------------ 坐标换算
 
     /// <summary>
-    /// 第一步换算：经纬度 → 平面坐标。x 向东为正，y 向南为正（和屏幕的 y 轴方向一致）。
+    /// 墨卡托投影：把地球表面的经纬度摊平成一个正方形，整个世界是 0 到 1，x 向东，y 向南。
+    /// 网上的地图都用这种投影，我们用同一种，线路才能和底图对上。
     /// </summary>
-    /// <param name="stop">站点。</param>
-    /// <returns>平面坐标，单位是“度”。</returns>
-    private static Point ToWorld(Stop stop)
+    /// <param name="latitude">纬度（WGS-84）。</param>
+    /// <param name="longitude">经度（WGS-84）。</param>
+    /// <returns>0 到 1 之间的平面坐标。</returns>
+    private static Point Mercator(double latitude, double longitude)
     {
-        return new Point(
-            (stop.Longitude - OriginLongitude) * LongitudeFactor,
-            OriginLatitude - stop.Latitude);
+        double radians = latitude * Math.PI / 180;
+        double x = (longitude + 180) / 360;
+        double y = (1 - Math.Log(Math.Tan(radians) + 1 / Math.Cos(radians)) / Math.PI) / 2;
+        return new Point(x, y);
     }
 
     /// <summary>
-    /// 第二步换算：平面坐标 → 屏幕像素。
+    /// 第一步换算：数据里的经纬度 → 世界坐标。
+    /// 数据来自高德，是 GCJ-02 坐标，先转成底图用的 WGS-84，再做墨卡托投影，最后减去原点。
     /// </summary>
-    /// <param name="world">平面坐标。</param>
+    /// <param name="latitude">纬度（GCJ-02）。</param>
+    /// <param name="longitude">经度（GCJ-02）。</param>
+    /// <returns>世界坐标。</returns>
+    private static Point Project(double latitude, double longitude)
+    {
+        GeoPoint wgs = CoordinateConverter.GcjToWgs(new GeoPoint(latitude, longitude));
+        return Mercator(wgs.Latitude, wgs.Longitude) - Origin;
+    }
+
+    /// <summary>
+    /// 第二步换算：世界坐标 → 屏幕像素。
+    /// </summary>
+    /// <param name="world">世界坐标。</param>
     /// <returns>屏幕上的位置。</returns>
     private Point ToScreen(Point world)
     {
         return new Point(world.X * _scale + _offset.X, world.Y * _scale + _offset.Y);
     }
 
-    /// <summary>
-    /// 判断一个站点有没有填位置。手动录入的站点经纬度是 0，画不出来。
-    /// </summary>
-    /// <param name="stop">站点。</param>
-    /// <returns>有位置返回 true。</returns>
-    private static bool HasPosition(Stop stop)
-    {
-        return stop.Latitude != 0 || stop.Longitude != 0;
-    }
-
     // ------------------------------------------------------------ 数据和视野
 
     /// <summary>
-    /// 属性变化时由框架调用：数据换了就重建线网图形，选中的方案换了就把视野移到这个方案上。
+    /// 属性变化时由框架调用：数据换了就重建线网图形，选中的方案换了就算出它的形状并把视野移过去。
     /// </summary>
     /// <param name="change">哪个属性变了。</param>
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -184,20 +205,29 @@ public class MapView : Control
         {
             BuildNetwork();
         }
-        else if (change.Property == PlanProperty && Plan != null)
+        else if (change.Property == PlanProperty)
         {
-            FitToPlan(Plan.Itinerary);
+            _planShapes = new List<List<Point>>();
+            if (Plan != null)
+            {
+                foreach (RideSegment segment in Plan.Itinerary.Segments)
+                {
+                    _planShapes.Add(SegmentShape(segment));
+                }
+
+                FitToPlan();
+            }
         }
     }
 
     /// <summary>
-    /// 把所有线路合成一个图形：每条线路是一条依次连接各站的折线。
-    /// 用的是平面坐标，和缩放、拖动无关，所以只需要在数据变化时建一次。
+    /// 算出每个站点的世界坐标，并把所有线路合成一个图形。
+    /// 用的是世界坐标，和缩放、拖动无关，所以只需要在数据变化时做一次。
     /// </summary>
     private void BuildNetwork()
     {
         _network = null;
-        _stopById = new Dictionary<int, Stop>();
+        _stopPositions = new Dictionary<int, Point>();
         if (Service == null)
         {
             return;
@@ -205,7 +235,11 @@ public class MapView : Control
 
         foreach (Stop stop in Service.Stops)
         {
-            _stopById[stop.Id] = stop;
+            // 手动录入的站点经纬度是 0，没有位置，画不出来，不放进字典。
+            if (stop.Latitude != 0 || stop.Longitude != 0)
+            {
+                _stopPositions[stop.Id] = Project(stop.Latitude, stop.Longitude);
+            }
         }
 
         StreamGeometry geometry = new StreamGeometry();
@@ -213,37 +247,19 @@ public class MapView : Control
         {
             foreach (Line line in Service.Lines)
             {
-                // drawing 表示当前是否正在画一条折线。遇到没有位置的站就断开，从下一个站重新起笔。
-                bool drawing = false;
-                foreach (int stopId in line.StopIds)
+                List<Point> points = LineShape(line);
+                if (points.Count < 2)
                 {
-                    Stop stop = _stopById[stopId];
-                    if (!HasPosition(stop))
-                    {
-                        if (drawing)
-                        {
-                            pen.EndFigure(false);
-                            drawing = false;
-                        }
-
-                        continue;
-                    }
-
-                    if (drawing)
-                    {
-                        pen.LineTo(ToWorld(stop));
-                    }
-                    else
-                    {
-                        pen.BeginFigure(ToWorld(stop), false);
-                        drawing = true;
-                    }
+                    continue;
                 }
 
-                if (drawing)
+                pen.BeginFigure(points[0], false);
+                for (int i = 1; i < points.Count; i++)
                 {
-                    pen.EndFigure(false);
+                    pen.LineTo(points[i]);
                 }
+
+                pen.EndFigure(false);
             }
         }
 
@@ -251,44 +267,205 @@ public class MapView : Control
     }
 
     /// <summary>
-    /// 设置刚打开时的视野：原点（南京市中心）在控件正中，高度方向能看到主城。
+    /// 一条线路在世界坐标里的形状：有沿路的形状就用它，没有就把有位置的站点依次连起来。
+    /// </summary>
+    /// <param name="line">线路。</param>
+    /// <returns>依次连接的一串点。</returns>
+    private List<Point> LineShape(Line line)
+    {
+        List<Point> points = new List<Point>();
+        if (line.Path.Length >= 2)
+        {
+            foreach (GeoPoint point in line.Path)
+            {
+                points.Add(Project(point.Latitude, point.Longitude));
+            }
+        }
+        else
+        {
+            foreach (int stopId in line.StopIds)
+            {
+                if (_stopPositions.TryGetValue(stopId, out Point position))
+                {
+                    points.Add(position);
+                }
+            }
+        }
+
+        return points;
+    }
+
+    /// <summary>
+    /// 方案里一段乘车的形状：从整条线路的形状里截出“上车站到下车站”的那一截。
+    /// <para>
+    /// 做法：从线路的起点站开始，依次给每个站在线路形状上找一个最近的位置，
+    /// 而且每个站只能在前一个站的位置之后找。这样环线、去了又折回来的线路也不会找错。
+    /// 找到上车站和下车站的位置后，取它们之间的那些点。
+    /// </para>
+    /// </summary>
+    /// <param name="segment">一段乘车。</param>
+    /// <returns>这一段沿路的一串点；线路没有形状时退回到把这一段的站点直接连起来。</returns>
+    private List<Point> SegmentShape(RideSegment segment)
+    {
+        // 退路：这一段经过的站点直接连起来。
+        List<Point> stopPoints = new List<Point>();
+        foreach (int stopId in segment.StopIds)
+        {
+            if (_stopPositions.TryGetValue(stopId, out Point position))
+            {
+                stopPoints.Add(position);
+            }
+        }
+
+        Line line = segment.Line;
+        int boardIndex = FindSegmentStart(line.StopIds, segment.StopIds);
+        if (line.Path.Length < 2 || boardIndex < 0)
+        {
+            return stopPoints;
+        }
+
+        List<Point> path = LineShape(line);
+        int alightIndex = boardIndex + segment.StopIds.Count - 1;
+
+        // 依次给第 0 站到下车站在形状上定位。fromPiece 是上一个站落在形状的第几小段上。
+        int fromPiece = 0;
+        int boardPiece = 0;
+        Point boardPoint = default;
+        Point alightPoint = default;
+        for (int i = 0; i <= alightIndex; i++)
+        {
+            if (!_stopPositions.TryGetValue(line.StopIds[i], out Point stop))
+            {
+                // 这一段里有站点没有位置，没法定位，用退路。
+                if (i >= boardIndex)
+                {
+                    return stopPoints;
+                }
+
+                continue;
+            }
+
+            Point nearest = NearestOnPath(path, stop, fromPiece, out fromPiece);
+            if (i == boardIndex)
+            {
+                boardPiece = fromPiece;
+                boardPoint = nearest;
+            }
+
+            alightPoint = nearest;
+        }
+
+        // 上车点 + 两个位置之间的那些形状点 + 下车点。
+        List<Point> result = new List<Point>();
+        result.Add(boardPoint);
+        for (int k = boardPiece + 1; k <= fromPiece; k++)
+        {
+            result.Add(path[k]);
+        }
+
+        result.Add(alightPoint);
+        return result;
+    }
+
+    /// <summary>
+    /// 在线路的站点序列里找到这一段乘车是从第几站开始的。
+    /// 不能只找上车站：环线会经过同一个站两次，要整段的站点都对得上才算。
+    /// </summary>
+    /// <param name="lineStops">整条线路的站点编号。</param>
+    /// <param name="segmentStops">这一段乘车经过的站点编号。</param>
+    /// <returns>上车站在线路里的下标；找不到返回 -1。</returns>
+    private static int FindSegmentStart(int[] lineStops, List<int> segmentStops)
+    {
+        for (int start = 0; start + segmentStops.Count <= lineStops.Length; start++)
+        {
+            bool same = true;
+            for (int k = 0; k < segmentStops.Count && same; k++)
+            {
+                same = lineStops[start + k] == segmentStops[k];
+            }
+
+            if (same)
+            {
+                return start;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// 在折线上找离某个点最近的位置，只在第 fromPiece 小段及之后找。
+    /// 折线的第 k 小段是指第 k 个点到第 k+1 个点之间的那条线段。
+    /// </summary>
+    /// <param name="path">折线。</param>
+    /// <param name="point">要找的点。</param>
+    /// <param name="fromPiece">从第几小段开始找。</param>
+    /// <param name="piece">最近的位置落在第几小段上。</param>
+    /// <returns>折线上最近的那个位置。</returns>
+    private static Point NearestOnPath(List<Point> path, Point point, int fromPiece, out int piece)
+    {
+        Point best = path[Math.Min(fromPiece, path.Count - 1)];
+        double bestDistance = double.MaxValue;
+        piece = fromPiece;
+
+        for (int k = fromPiece; k < path.Count - 1; k++)
+        {
+            // 点在线段 AB 上的“垂足”：先算垂足在 AB 上的比例 t（0 是 A，1 是 B），超出线段就取端点。
+            Vector ab = path[k + 1] - path[k];
+            double lengthSquared = ab.X * ab.X + ab.Y * ab.Y;
+            double t = 0;
+            if (lengthSquared > 0)
+            {
+                Vector ap = point - path[k];
+                t = Math.Clamp((ap.X * ab.X + ap.Y * ab.Y) / lengthSquared, 0, 1);
+            }
+
+            Point foot = path[k] + ab * t;
+            Vector gap = point - foot;
+            double distance = gap.X * gap.X + gap.Y * gap.Y;
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = foot;
+                piece = k;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// 设置刚打开时的视野：原点（南京市中心）在控件正中，能看到主城。
     /// </summary>
     private void ResetView()
     {
-        _scale = Bounds.Height / InitialLatitudeSpan;
+        _scale = TileLayer.TileSize * Math.Pow(2, InitialZoom);
         _offset = new Point(Bounds.Width / 2, Bounds.Height / 2);
     }
 
     /// <summary>
-    /// 调整比例和偏移，让一个方案的全部站点正好落在控件里，四周留一点边。
+    /// 调整比例和偏移，让选中的方案正好落在控件里没被面板挡住的地方。
     /// </summary>
-    /// <param name="plan">方案。</param>
-    private void FitToPlan(Itinerary plan)
+    private void FitToPlan()
     {
         if (Bounds.Width <= 0 || Bounds.Height <= 0)
         {
             return;
         }
 
-        // 先求出方案里所有站点在平面坐标里的范围。
+        // 先求出方案所有的点在世界坐标里的范围。
         double minX = double.MaxValue;
         double minY = double.MaxValue;
         double maxX = double.MinValue;
         double maxY = double.MinValue;
-        foreach (RideSegment segment in plan.Segments)
+        foreach (List<Point> shape in _planShapes)
         {
-            foreach (int stopId in segment.StopIds)
+            foreach (Point point in shape)
             {
-                if (!_stopById.TryGetValue(stopId, out Stop? stop) || !HasPosition(stop))
-                {
-                    continue;
-                }
-
-                Point world = ToWorld(stop);
-                minX = Math.Min(minX, world.X);
-                maxX = Math.Max(maxX, world.X);
-                minY = Math.Min(minY, world.Y);
-                maxY = Math.Max(maxY, world.Y);
+                minX = Math.Min(minX, point.X);
+                maxX = Math.Max(maxX, point.X);
+                minY = Math.Min(minY, point.Y);
+                maxY = Math.Max(maxY, point.Y);
             }
         }
 
@@ -305,10 +482,11 @@ public class MapView : Control
         double areaWidth = Math.Max(Bounds.Width - left - rightPadding, 100);
         double areaHeight = Math.Max(Bounds.Height - 2 * padding, 100);
 
-        // 横向和纵向各算一个“刚好放下”的比例，取小的那个，两个方向就都放得下。
-        double width = Math.Max(maxX - minX, 0.002);
-        double height = Math.Max(maxY - minY, 0.002);
-        _scale = Math.Min(areaWidth / width, areaHeight / height);
+        // 横向和纵向各算一个“刚好放下”的比例，取小的那个，两个方向就都放得下；再限制最多放大到多少。
+        double width = Math.Max(maxX - minX, 1e-9);
+        double height = Math.Max(maxY - minY, 1e-9);
+        double maxScale = TileLayer.TileSize * Math.Pow(2, MaxFitZoom);
+        _scale = Math.Min(Math.Min(areaWidth / width, areaHeight / height), maxScale);
 
         // 让路线范围的中心落在可用区域的中心。
         double centerX = (minX + maxX) / 2;
@@ -332,11 +510,14 @@ public class MapView : Control
 
         Point cursor = e.GetPosition(this);
         double factor = e.Delta.Y > 0 ? 1.25 : 1 / 1.25;
-        double newScale = Math.Clamp(_scale * factor, 300, 400000);
+        double newScale = Math.Clamp(
+            _scale * factor,
+            TileLayer.TileSize * Math.Pow(2, MinZoom),
+            TileLayer.TileSize * Math.Pow(2, MaxZoom));
         factor = newScale / _scale;
 
         // 要求：鼠标下面的那个地点，缩放前后在屏幕上的位置不变。
-        // 屏幕 = 平面 × 比例 + 偏移，比例乘了 factor，解出新的偏移就是下面这个式子。
+        // 屏幕 = 世界 × 比例 + 偏移，比例乘了 factor，解出新的偏移就是下面这个式子。
         _offset = new Point(
             cursor.X - (cursor.X - _offset.X) * factor,
             cursor.Y - (cursor.Y - _offset.Y) * factor);
@@ -389,7 +570,7 @@ public class MapView : Control
 
     /// <summary>
     /// 画出整个地图。每次需要刷新时框架都会调用它，从头画一遍。
-    /// 后画的盖在先画的上面，所以顺序是：背景 → 全部线路 → 站点 → 选中的方案。
+    /// 后画的盖在先画的上面，所以顺序是：背景 → 底图 → 全部线路 → 站点 → 选中的方案 → 面板后面的毛玻璃。
     /// </summary>
     /// <param name="context">画图工具。</param>
     public override void Render(DrawingContext context)
@@ -400,8 +581,12 @@ public class MapView : Control
             _viewReady = true;
         }
 
-        // 背景。画了背景，整个控件范围才能收到鼠标事件。
+        // 背景。画了背景，整个控件范围才能收到鼠标事件；底图还没取到的地方也露出它。
         context.FillRectangle(BackgroundBrush, new Rect(Bounds.Size));
+
+        // 底图。它要的是“画面左上角对应世界的哪里”：由 屏幕 = 世界 × 比例 + 偏移 反过来算，再加回原点。
+        Point topLeft = new Point(-_offset.X / _scale, -_offset.Y / _scale) + Origin;
+        _tiles.Draw(context, Bounds.Size, _scale, topLeft);
 
         DrawNetwork(context);
         DrawStops(context);
@@ -419,88 +604,8 @@ public class MapView : Control
     }
 
     /// <summary>
-    /// 毛玻璃效果：把已经画好的画面里指定的一块圆角矩形区域模糊掉。
-    /// Avalonia 自带的画图工具做不了“模糊已经画好的内容”，所以这里直接用它底层的 Skia 画图库。
-    /// </summary>
-    private sealed class GlassEffect : ICustomDrawOperation
-    {
-        /// <summary>要模糊的区域。</summary>
-        private readonly Rect _area;
-
-        /// <summary>
-        /// 创建一次毛玻璃绘制。
-        /// </summary>
-        /// <param name="bounds">整个地图控件的范围。</param>
-        /// <param name="area">要模糊的区域。</param>
-        public GlassEffect(Rect bounds, Rect area)
-        {
-            Bounds = bounds;
-            _area = area;
-        }
-
-        /// <summary>这次绘制影响的范围。</summary>
-        public Rect Bounds { get; }
-
-        /// <summary>
-        /// 这块效果不接收鼠标事件。
-        /// </summary>
-        /// <param name="p">鼠标位置。</param>
-        /// <returns>总是返回 false。</returns>
-        public bool HitTest(Point p)
-        {
-            return false;
-        }
-
-        /// <summary>
-        /// 判断和另一次绘制是否完全相同。相同的话框架可以跳过重画。
-        /// </summary>
-        /// <param name="other">另一次绘制。</param>
-        /// <returns>区域相同返回 true。</returns>
-        public bool Equals(ICustomDrawOperation? other)
-        {
-            return other is GlassEffect glass && glass._area == _area && glass.Bounds == Bounds;
-        }
-
-        /// <summary>
-        /// 没有需要释放的资源。
-        /// </summary>
-        public void Dispose()
-        {
-        }
-
-        /// <summary>
-        /// 执行绘制。
-        /// </summary>
-        /// <param name="context">底层画图工具。</param>
-        public void Render(ImmediateDrawingContext context)
-        {
-            ISkiaSharpApiLeaseFeature? feature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
-            if (feature == null)
-            {
-                // 没有用 Skia 画图（极少见）：不做模糊，面板本身的半透明底色仍然在。
-                return;
-            }
-
-            using ISkiaSharpApiLease lease = feature.Lease();
-            SKCanvas canvas = lease.SkCanvas;
-
-            SKRect rect = new SKRect((float)_area.Left, (float)_area.Top, (float)_area.Right, (float)_area.Bottom);
-            using SKRoundRect shape = new SKRoundRect(rect, PanelCornerRadius, PanelCornerRadius);
-            using SKImageFilter blur = SKImageFilter.CreateBlur(GlassBlur, GlassBlur);
-
-            // 先把画图范围限制在面板的圆角矩形里；
-            // 再开一个“图层”，让它把范围内已经画好的内容取出来、模糊后放回去。
-            canvas.Save();
-            canvas.ClipRoundRect(shape, SKClipOperation.Intersect, true);
-            canvas.SaveLayer(new SKCanvasSaveLayerRec { Backdrop = blur });
-            canvas.Restore();
-            canvas.Restore();
-        }
-    }
-
-    /// <summary>
-    /// 画全部线路。线网图形是用平面坐标建的，这里让画图工具替我们做“乘比例、加偏移”，
-    /// 不用自己把几万个点逐个换算。
+    /// 画全部线路。线网图形是用世界坐标建的，这里让画图工具替我们做“乘比例、加偏移”，
+    /// 不用自己把十几万个点逐个换算。
     /// </summary>
     /// <param name="context">画图工具。</param>
     private void DrawNetwork(DrawingContext context)
@@ -513,8 +618,8 @@ public class MapView : Control
         // 有选中的方案时把线网画暗一些，突出方案。
         IBrush brush = Plan == null ? NetworkBrush : DimNetworkBrush;
 
-        // 变换会把线宽也一起放大，所以线宽先除以比例，放大后正好是 1 像素。
-        Pen pen = new Pen(brush, 1 / _scale);
+        // 变换会把线宽也一起放大，所以线宽先除以比例，放大后正好是 1.2 像素。
+        Pen pen = new Pen(brush, 1.2 / _scale);
         Matrix transform = Matrix.CreateScale(_scale, _scale) * Matrix.CreateTranslation(_offset.X, _offset.Y);
         using (context.PushTransform(transform))
         {
@@ -528,7 +633,7 @@ public class MapView : Control
     /// <param name="context">画图工具。</param>
     private void DrawStops(DrawingContext context)
     {
-        if (Service == null || _scale < ShowStopsScale)
+        if (Service == null || Zoom < ShowStopsZoom)
         {
             return;
         }
@@ -538,7 +643,7 @@ public class MapView : Control
         Rect screen = new Rect(Bounds.Size);
         foreach (Stop stop in Service.Stops)
         {
-            if (HasPosition(stop) && screen.Contains(ToScreen(ToWorld(stop))))
+            if (_stopPositions.TryGetValue(stop.Id, out Point position) && screen.Contains(ToScreen(position)))
             {
                 visible.Add(stop);
             }
@@ -546,14 +651,14 @@ public class MapView : Control
 
         foreach (Stop stop in visible)
         {
-            context.DrawEllipse(StopBrush, null, ToScreen(ToWorld(stop)), 2.5, 2.5);
+            context.DrawEllipse(StopBrush, null, ToScreen(_stopPositions[stop.Id]), 2.5, 2.5);
         }
 
         if (visible.Count <= MaxLabeledStops)
         {
             foreach (Stop stop in visible)
             {
-                DrawLabel(context, stop.Name, ToScreen(ToWorld(stop)), LabelBrush, 11);
+                DrawLabel(context, stop.Name, ToScreen(_stopPositions[stop.Id]), LabelBrush, 11);
             }
         }
     }
@@ -566,48 +671,45 @@ public class MapView : Control
     /// <param name="plan">方案。</param>
     private void DrawPlan(DrawingContext context, Itinerary plan)
     {
-        // 每一段换算成屏幕上的一串点。
-        List<List<Point>> segmentPoints = new List<List<Point>>();
-        foreach (RideSegment segment in plan.Segments)
+        // 第一遍：线。先画一条更粗的深色线垫底，彩色线和下面的线网就分得开。
+        for (int i = 0; i < _planShapes.Count; i++)
         {
-            List<Point> points = new List<Point>();
-            foreach (int stopId in segment.StopIds)
+            List<Point> shape = _planShapes[i];
+            if (shape.Count < 2)
             {
-                if (_stopById.TryGetValue(stopId, out Stop? stop) && HasPosition(stop))
-                {
-                    points.Add(ToScreen(ToWorld(stop)));
-                }
+                continue;
             }
 
-            segmentPoints.Add(points);
-        }
+            // 把这一段的形状换成屏幕坐标，连成一条折线。
+            StreamGeometry geometry = new StreamGeometry();
+            using (StreamGeometryContext pen = geometry.Open())
+            {
+                pen.BeginFigure(ToScreen(shape[0]), false);
+                for (int k = 1; k < shape.Count; k++)
+                {
+                    pen.LineTo(ToScreen(shape[k]));
+                }
 
-        // 第一遍：线。先画一条更粗的深色线垫底，彩色线和下面的线网就分得开。
-        for (int i = 0; i < segmentPoints.Count; i++)
-        {
-            List<Point> points = segmentPoints[i];
+                pen.EndFigure(false);
+            }
+
             Color color = PlanViewModel.SegmentColors[i % PlanViewModel.SegmentColors.Length];
             Pen outline = new Pen(OutlineBrush, 8, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
-            Pen line = new Pen(new SolidColorBrush(color), 4, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
-            for (int k = 1; k < points.Count; k++)
-            {
-                context.DrawLine(outline, points[k - 1], points[k]);
-            }
-
-            for (int k = 1; k < points.Count; k++)
-            {
-                context.DrawLine(line, points[k - 1], points[k]);
-            }
+            Pen line = new Pen(new SolidColorBrush(color), 4.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+            context.DrawGeometry(null, outline, geometry);
+            context.DrawGeometry(null, line, geometry);
         }
 
         // 第二遍：途经站的小圆点。放在线的后面画，圆点才不会被别的段的线盖住。
-        for (int i = 0; i < segmentPoints.Count; i++)
+        foreach (RideSegment segment in plan.Segments)
         {
-            List<Point> points = segmentPoints[i];
-            for (int k = 1; k < points.Count - 1; k++)
+            for (int k = 1; k < segment.StopIds.Count - 1; k++)
             {
-                context.DrawEllipse(OutlineBrush, null, points[k], 3, 3);
-                context.DrawEllipse(Brushes.White, null, points[k], 1.8, 1.8);
+                if (_stopPositions.TryGetValue(segment.StopIds[k], out Point position))
+                {
+                    context.DrawEllipse(OutlineBrush, null, ToScreen(position), 3, 3);
+                    context.DrawEllipse(Brushes.White, null, ToScreen(position), 1.8, 1.8);
+                }
             }
         }
 
@@ -637,14 +739,14 @@ public class MapView : Control
     /// <param name="usedAreas">已经写了字的位置，用来避开重叠。</param>
     private void DrawKeyStop(DrawingContext context, int stopId, Color color, string prefix, List<Rect> usedAreas)
     {
-        if (!_stopById.TryGetValue(stopId, out Stop? stop) || !HasPosition(stop))
+        if (Service == null || !_stopPositions.TryGetValue(stopId, out Point position))
         {
             return;
         }
 
-        Point center = ToScreen(ToWorld(stop));
+        Point center = ToScreen(position);
         context.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(color), 3), center, 6, 6);
-        DrawLabel(context, prefix + stop.Name, center, Brushes.White, 13, usedAreas);
+        DrawLabel(context, prefix + Service.GetStopName(stopId), center, Brushes.White, 13, usedAreas);
     }
 
     /// <summary>
@@ -683,5 +785,86 @@ public class MapView : Control
 
         context.DrawRectangle(LabelBackBrush, null, back, 3, 3);
         context.DrawText(formatted, origin);
+    }
+
+    /// <summary>
+    /// 毛玻璃效果：把已经画好的画面里指定的一块圆角矩形区域模糊掉。
+    /// Avalonia 自带的画图工具做不了“模糊已经画好的内容”，所以这里直接用它底层的 Skia 画图库。
+    /// </summary>
+    private sealed class GlassEffect : ICustomDrawOperation
+    {
+        /// <summary>要模糊的区域。</summary>
+        private readonly Rect _area;
+
+        /// <summary>
+        /// 创建一次毛玻璃绘制。
+        /// </summary>
+        /// <param name="bounds">整个地图控件的范围。</param>
+        /// <param name="area">要模糊的区域。</param>
+        public GlassEffect(Rect bounds, Rect area)
+        {
+            Bounds = bounds;
+            _area = area;
+        }
+
+        /// <summary>这次绘制影响的范围。</summary>
+        public Rect Bounds { get; }
+
+        /// <summary>
+        /// 这块效果不接收鼠标事件。
+        /// </summary>
+        /// <param name="p">鼠标位置。</param>
+        /// <returns>总是返回 false。</returns>
+        public bool HitTest(Point p)
+        {
+            return false;
+        }
+
+        /// <summary>
+        /// 判断和另一次绘制是否完全相同。相同的话框架可以跳过重画。
+        /// 这里总是回答“不同”：毛玻璃后面的地图随时在变，每次都要重新模糊。
+        /// </summary>
+        /// <param name="other">另一次绘制。</param>
+        /// <returns>总是返回 false。</returns>
+        public bool Equals(ICustomDrawOperation? other)
+        {
+            return false;
+        }
+
+        /// <summary>
+        /// 没有需要释放的资源。
+        /// </summary>
+        public void Dispose()
+        {
+        }
+
+        /// <summary>
+        /// 执行绘制。
+        /// </summary>
+        /// <param name="context">底层画图工具。</param>
+        public void Render(ImmediateDrawingContext context)
+        {
+            ISkiaSharpApiLeaseFeature? feature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
+            if (feature == null)
+            {
+                // 没有用 Skia 画图（极少见）：不做模糊，面板本身的半透明底色仍然在。
+                return;
+            }
+
+            using ISkiaSharpApiLease lease = feature.Lease();
+            SKCanvas canvas = lease.SkCanvas;
+
+            SKRect rect = new SKRect((float)_area.Left, (float)_area.Top, (float)_area.Right, (float)_area.Bottom);
+            using SKRoundRect shape = new SKRoundRect(rect, PanelCornerRadius, PanelCornerRadius);
+            using SKImageFilter blur = SKImageFilter.CreateBlur(GlassBlur, GlassBlur);
+
+            // 先把画图范围限制在面板的圆角矩形里；
+            // 再开一个“图层”，让它把范围内已经画好的内容取出来、模糊后放回去。
+            canvas.Save();
+            canvas.ClipRoundRect(shape, SKClipOperation.Intersect, true);
+            canvas.SaveLayer(new SKCanvasSaveLayerRec { Backdrop = blur });
+            canvas.Restore();
+            canvas.Restore();
+        }
     }
 }
