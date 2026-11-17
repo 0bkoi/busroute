@@ -82,10 +82,19 @@ public partial class MainWindow : Window
             }
         };
 
-        // 在地图上点了一个站点：跳到“站点”页看它。
+        // 在地图上点了一个站点：正在编辑线路、打开了“在地图上点站追加”时，把它加进线路；否则跳到“站点”页看它。
         Map.StopClicked += stopId =>
         {
-            if (DataContext is MainViewModel viewModel)
+            if (DataContext is not MainViewModel viewModel)
+            {
+                return;
+            }
+
+            if (viewModel.IsLineTab && viewModel.LineEditor is { IsPickingStops: true } editor)
+            {
+                editor.AddStop(stopId);
+            }
+            else
             {
                 viewModel.ShowStopCommand.Execute(stopId);
             }

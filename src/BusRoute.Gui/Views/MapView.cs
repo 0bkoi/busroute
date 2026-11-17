@@ -478,6 +478,12 @@ public class MapView : Control
 
             Settings.PropertyChanged += OnSettingsChanged;
         }
+        else if (change.Property == FocusLineProperty
+            && change.OldValue is Line oldLine && change.NewValue is Line newLine && oldLine.Id == newLine.Id)
+        {
+            // 还是同一条线路（编号相同），只是内容变了：正在编辑它。重画，但视野不动、也不重放画线动画，免得每点一个站地图就跳一下。
+            RebuildHighlight(false);
+        }
         else if (change.Property == PlanProperty
             || change.Property == FocusLineProperty
             || change.Property == FocusStopProperty)
@@ -773,7 +779,8 @@ public class MapView : Control
     /// 重新算出要突出显示的折线，并让视野飞过去。
     /// 三种内容同时只显示一种，优先顺序是：方案、线路、站点。
     /// </summary>
-    private void RebuildHighlight()
+    /// <param name="flyTo">是否让视野飞过去并重放画线动画；编辑线路时内容一点点变，不飞。</param>
+    private void RebuildHighlight(bool flyTo = true)
     {
         _shapes = new List<List<Point>>();
         _shapeColors = new List<Color>();
@@ -828,6 +835,12 @@ public class MapView : Control
             {
                 _shapesLength += Distance(shape[k - 1], shape[k]);
             }
+        }
+
+        if (!flyTo)
+        {
+            InvalidateVisual();
+            return;
         }
 
         // 视野飞过去，到位以后再开始“画线”动画。

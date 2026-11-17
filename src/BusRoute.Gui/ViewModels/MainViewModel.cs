@@ -78,6 +78,7 @@ public partial class MainViewModel : ViewModelBase
             if (e.PropertyName == nameof(AccountViewModel.IsAdmin) && !Account.IsAdmin)
             {
                 StopEditor = null;
+                LineEditor = null;
             }
         };
         StatusText = DataSummary();
@@ -170,8 +171,70 @@ public partial class MainViewModel : ViewModelBase
 
     /// <summary>“线路”页当前显示的线路；还没选时为 null。</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(MapLine))]
+    [NotifyPropertyChangedFor(nameof(MapLine), nameof(ShowLineDetail))]
     public partial LineViewModel? LineDetail { get; set; }
+
+    /// <summary>正在新建或修改的线路（管理员）；没在编辑时为 null。编辑时“线路”页显示编辑区，地图上画编辑中的线路。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MapLine), nameof(ShowLineDetail))]
+    public partial LineEditorViewModel? LineEditor { get; set; }
+
+    /// <summary>“线路”页是否显示线路详情：选了线路，并且没在编辑。</summary>
+    public bool ShowLineDetail
+    {
+        get { return LineDetail != null && LineEditor == null; }
+    }
+
+    /// <summary>
+    /// 线路页上点“＋ 新建线路”：打开空的编辑区。
+    /// </summary>
+    [RelayCommand]
+    private void NewLine()
+    {
+        OpenLineEditor(null);
+    }
+
+    /// <summary>
+    /// 线路详情上点“✎ 编辑”：打开编辑区，改当前显示的线路。
+    /// </summary>
+    [RelayCommand]
+    private void EditLine()
+    {
+        if (LineDetail != null)
+        {
+            OpenLineEditor(LineDetail.Line);
+        }
+    }
+
+    /// <summary>
+    /// 打开线路编辑区，并切到“线路”页。编辑中的线路一变，地图跟着重画；保存或删除以后重新读数据库、刷新界面，再显示保存的那条线路。
+    /// </summary>
+    /// <param name="line">要修改的线路；新建时为 null。</param>
+    private void OpenLineEditor(Line? line)
+    {
+        LineEditorViewModel editor = new LineEditorViewModel(
+            _service,
+            line,
+            savedId =>
+            {
+                LineEditor = null;
+                _service.Reload();
+                OnDataChanged();
+                Line? saved = Array.Find(_service.Lines, candidate => candidate.Id == savedId);
+                if (saved != null)
+                {
+                    ShowLine(saved);
+                }
+                else
+                {
+                    LineText = "";
+                }
+            },
+            () => LineEditor = null);
+        editor.Changed += () => OnPropertyChanged(nameof(MapLine));
+        LineEditor = editor;
+        TabIndex = 1;
+    }
 
     /// <summary>“站点”页搜索框里的文字。</summary>
     [ObservableProperty]
@@ -262,7 +325,7 @@ public partial class MainViewModel : ViewModelBase
     /// <summary>地图上要突出显示的线路：只有在“线路”页时才有。</summary>
     public Line? MapLine
     {
-        get { return IsLineTab ? LineDetail?.Line : null; }
+        get { return !IsLineTab ? null : LineEditor != null ? LineEditor.Preview : LineDetail?.Line; }
     }
 
     /// <summary>地图上要突出显示的站点：只有在“站点”页时才有。</summary>
