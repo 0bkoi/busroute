@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/AvaloniaKit/AvaloniaKit.csproj" />
     <Project Path="src/BusRoute.Cli/BusRoute.Cli.csproj" />
     <Project Path="src/BusRoute.Core/BusRoute.Core.csproj" />
     <Project Path="src/BusRoute.Gui/BusRoute.Gui.csproj" />

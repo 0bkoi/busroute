@@ -1,11 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Net.Http;
-using System.Threading;
-using System.Threading.Tasks;
-
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -13,21 +5,19 @@ using Avalonia.Threading;
 
 using SkiaSharp;
 
-namespace BusRoute.Gui.Views;
+namespace AvaloniaKit.Map;
 
 /// <summary>
 /// 底图。网上的地图都切成一张张 256×256 像素的小图片，叫“瓦片”，按“缩放级别 / 列 / 行”编号：
 /// 第 0 级整个世界是 1 张，每放大一级，每张分成 2×2 四张，所以第 z 级横竖各有 2 的 z 次方张。
 /// 这个类负责三件事：算出当前画面需要哪些瓦片、把它们取来（先找硬盘，没有再下载并存到硬盘）、画出来。
 /// 存过的瓦片下次直接从硬盘读，所以看过的地方没有网络也能显示。
+/// 从哪里下载由 <see cref="TileSource"/> 决定。
 /// </summary>
 public sealed class TileLayer
 {
     /// <summary>瓦片的边长，单位像素。</summary>
-    public const int TileSize = 256;
-
-    /// <summary>底图有瓦片的最大缩放级别。</summary>
-    private const int MaxLevel = 18;
+    public const int TileSize = WebMercator.TileSize;
 
     /// <summary>内存里最多留多少张瓦片，超过就把最久没用到的清掉。</summary>
     private const int MaxTilesInMemory = 500;
@@ -35,35 +25,17 @@ public sealed class TileLayer
     /// <summary>一张瓦片取失败以后，过多少秒才允许再试一次。</summary>
     private const int RetrySeconds = 15;
 
-    /// <summary>
-    /// 默认的瓦片下载地址：OpenStreetMap 的标准底图，三个数依次是缩放级别、列、行。
-    /// 它是浅色的，取回来以后由 <see cref="Darken"/> 调成深色，和界面搭配。
-    /// </summary>
-    private const string OsmUrlTemplate = "https://tile.openstreetmap.org/{0}/{1}/{2}.png";
-
-    /// <summary>
-    /// 有 CARTO 的密钥时用的下载地址：CARTO 的深色底图（数据同样来自 OpenStreetMap），本身就是深色，不用再调。
-    /// 前三个数依次是缩放级别、列、行，第四个是密钥。
-    /// </summary>
-    private const string CartoUrlTemplate = "https://basemaps.cartocdn.com/rastertiles/dark_all/{0}/{1}/{2}.png?key={3}";
-
-    /// <summary>放 CARTO 密钥的文件名，和程序放在同一个目录；也可以用环境变量 BUSROUTE_CARTO_KEY 给。</summary>
-    private const string CartoKeyFileName = "carto.key";
-
-    /// <summary>CARTO 的密钥；没有时为 null，用 OpenStreetMap 的底图。程序启动时读一次。</summary>
-    private static readonly string? CartoKey = ReadCartoKey();
-
-    /// <summary>下载用的 HTTP 客户端，整个程序共用一个。</summary>
-    private static readonly HttpClient Http = CreateHttpClient();
-
-    /// <summary>
-    /// 同时最多下载几张。OpenStreetMap 的瓦片服务是公益性质的，要求每个程序最多同时开两个连接；
-    /// CARTO 没有这个限制，可以多开几个。
-    /// </summary>
-    private static readonly SemaphoreSlim DownloadSlots = new SemaphoreSlim(CartoKey == null ? 2 : 6);
-
     /// <summary>把浅色瓦片调成深色用的颜色变换，算一次，所有瓦片共用。</summary>
     private static readonly SKColorFilter DarkFilter = CreateDarkFilter();
+
+    /// <summary>瓦片从哪里下载。</summary>
+    private readonly TileSource _source;
+
+    /// <summary>下载用的 HTTP 客户端。</summary>
+    private readonly HttpClient _http;
+
+    /// <summary>同时最多下载几张，由瓦片来源决定。</summary>
+    private readonly SemaphoreSlim _downloadSlots;
 
     /// <summary>硬盘上存瓦片的目录。</summary>
     private readonly string _cacheDirectory;
@@ -96,28 +68,26 @@ public sealed class TileLayer
     /// <summary>
     /// 创建底图。
     /// </summary>
+    /// <param name="source">瓦片从哪里下载。</param>
+    /// <param name="cacheRoot">硬盘缓存的根目录，瓦片存在它下面以来源名字命名的子目录里。</param>
+    /// <param name="userAgent">下载时报给服务器的程序标识。OpenStreetMap 要求每个程序用自己的标识，不能用默认的。</param>
     /// <param name="onTileReady">有新瓦片到了以后调用，一般是让地图重画。</param>
-    public TileLayer(Action onTileReady)
+    public TileLayer(TileSource source, string cacheRoot, string userAgent, Action onTileReady)
     {
+        _source = source;
+        _cacheDirectory = Path.Combine(cacheRoot, source.Name);
         _onTileReady = onTileReady;
+        _downloadSlots = new SemaphoreSlim(source.MaxConnections);
 
-        // 瓦片默认存在程序旁边的 tiles 目录，拷贝程序时可以一起带走；
-        // 设置了环境变量 BUSROUTE_TILES 时改用它指定的目录。
-        // 两种底图的瓦片分开放在各自的子目录里，换底图时不会混在一起。
-        string root = Environment.GetEnvironmentVariable("BUSROUTE_TILES")
-            ?? Path.Combine(AppContext.BaseDirectory, "tiles");
-        _cacheDirectory = Path.Combine(root, CartoKey == null ? "osm" : "carto");
+        _http = new HttpClient();
+        _http.Timeout = TimeSpan.FromSeconds(15);
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);
     }
 
-    /// <summary>界面上要标注的底图来源。使用这些底图的条件就是标注来源。</summary>
-    public static string Attribution
+    /// <summary>界面上要标注的底图来源。</summary>
+    public string Attribution
     {
-        get
-        {
-            return CartoKey == null
-                ? "底图 © OpenStreetMap contributors"
-                : "底图 © OpenStreetMap contributors © CARTO";
-        }
+        get { return _source.Attribution; }
     }
 
     /// <summary>
@@ -130,7 +100,7 @@ public sealed class TileLayer
     public void Draw(DrawingContext context, Size size, double scale, Point worldOrigin)
     {
         // 选一个缩放级别，让瓦片画出来的大小最接近它本来的 256 像素，这样最清楚。
-        int level = Math.Clamp((int)Math.Round(Math.Log2(scale / TileSize)), 0, MaxLevel);
+        int level = Math.Clamp((int)Math.Round(Math.Log2(scale / TileSize)), 0, _source.MaxLevel);
         int tilesPerSide = 1 << level;
 
         // 一张瓦片在屏幕上画多大。
@@ -275,7 +245,7 @@ public sealed class TileLayer
             }
             else
             {
-                await DownloadSlots.WaitAsync();
+                await _downloadSlots.WaitAsync();
                 try
                 {
                     // 排队等了一阵，轮到这一张了。如果画面已经不需要它（比如连续滚了好几级，
@@ -286,25 +256,21 @@ public sealed class TileLayer
                         return;
                     }
 
-                    string url = CartoKey == null
-                        ? string.Format(OsmUrlTemplate, level, x, y)
-                        : string.Format(CartoUrlTemplate, level, x, y, CartoKey);
-                    bytes = await Http.GetByteArrayAsync(url);
+                    bytes = await _http.GetByteArrayAsync(_source.UrlOf(level, x, y));
                 }
                 finally
                 {
-                    DownloadSlots.Release();
+                    _downloadSlots.Release();
                 }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 await File.WriteAllBytesAsync(file, bytes);
             }
 
-            // 硬盘上存的是下载来的原图。OpenStreetMap 的瓦片是浅色的，每次读进内存时调成深色；
-            // CARTO 的本来就是深色，直接用。
+            // 硬盘上存的是下载来的原图。来源要求调成深色的，每次读进内存时调。
             // 解码和调色放到后台线程去做，界面不会因此卡一下。
             Bitmap bitmap = await Task.Run(
-                () => CartoKey == null ? Darken(bytes) : new Bitmap(new MemoryStream(bytes)));
+                () => _source.Darken ? Darken(bytes) : new Bitmap(new MemoryStream(bytes)));
 
             // 界面上的东西只能在界面线程里改，所以把“放进内存并重画”这一步交回界面线程去做。
             Dispatcher.UIThread.Post(() =>
@@ -434,35 +400,5 @@ public sealed class TileLayer
             _loaded.Remove(key);
             _lastUsed.Remove(key);
         }
-    }
-
-    /// <summary>
-    /// 读取 CARTO 的密钥：先看环境变量 BUSROUTE_CARTO_KEY，再看程序旁边的 carto.key 文件。
-    /// </summary>
-    /// <returns>密钥；两处都没有时返回 null。</returns>
-    private static string? ReadCartoKey()
-    {
-        string? key = Environment.GetEnvironmentVariable("BUSROUTE_CARTO_KEY");
-        string file = Path.Combine(AppContext.BaseDirectory, CartoKeyFileName);
-        if (string.IsNullOrWhiteSpace(key) && File.Exists(file))
-        {
-            key = File.ReadAllText(file);
-        }
-
-        return string.IsNullOrWhiteSpace(key) ? null : key.Trim();
-    }
-
-    /// <summary>
-    /// 创建下载用的 HTTP 客户端。
-    /// </summary>
-    /// <returns>设置好超时和标识的客户端。</returns>
-    private static HttpClient CreateHttpClient()
-    {
-        HttpClient client = new HttpClient();
-        client.Timeout = TimeSpan.FromSeconds(15);
-
-        // OpenStreetMap 的瓦片服务要求请求带上程序自己的标识，不能用默认的。
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("BusRouteCoursework/1.0");
-        return client;
     }
 }

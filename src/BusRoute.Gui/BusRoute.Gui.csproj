@@ -35,5 +35,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BusRoute.Core\BusRoute.Core.csproj" />
+    <ProjectReference Include="..\AvaloniaKit\AvaloniaKit.csproj" />
   </ItemGroup>
 </Project>

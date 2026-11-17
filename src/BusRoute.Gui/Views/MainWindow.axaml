@@ -155,7 +155,22 @@
             </Setter>
         </Style>
 
-        <!-- 设置面板里每一项左边的名字。 -->
+        <!-- 设置面板：每一组的小标题、每一项左边的名字、开关靠右并去掉“开 / 关”字样。 -->
+        <Style Selector="TextBlock.group">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#7F8BA6" />
+            <Setter Property="Margin" Value="0,10,0,2" />
+        </Style>
+        <Style Selector="Grid.settings ToggleSwitch">
+            <Setter Property="OnContent" Value="" />
+            <Setter Property="OffContent" Value="" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="MinHeight" Value="34" />
+        </Style>
+        <Style Selector="Grid.settings Slider">
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
         <Style Selector="TextBlock.setting">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="#C5CEE0" />
@@ -173,12 +188,13 @@
                        Plan="{Binding MapPlan}"
                        FocusLine="{Binding MapLine}"
                        FocusStop="{Binding MapStop}"
+                       HoveredLine="{Binding HoveredLine}"
                        Settings="{Binding Settings}" />
 
         <!-- 右下角：数据概况，以及底图的来源（使用这份底图的条件是标注来源） -->
         <StackPanel HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,14,10" Spacing="2">
             <TextBlock Text="{Binding StatusText}" Foreground="#9AA5BD" FontSize="12" HorizontalAlignment="Right" />
-            <TextBlock Text="{x:Static views:TileLayer.Attribution}" Foreground="#6B7690" FontSize="11"
+            <TextBlock Text="{x:Static views:MapView.Attribution}" Foreground="#6B7690" FontSize="11"
                        HorizontalAlignment="Right" />
         </StackPanel>
 
@@ -195,53 +211,103 @@
                         </StackPanel>
                     </ToggleButton>
 
-                    <StackPanel Classes="page" Width="250" Spacing="2" Margin="4,8,4,4"
-                                IsVisible="{Binding IsSettingsOpen}">
-                        <Grid ColumnDefinitions="96,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
-                            <TextBlock Grid.Row="0" Classes="setting" Text="底图" />
-                            <ToggleSwitch Grid.Row="0" Grid.Column="1" IsChecked="{Binding Settings.ShowTiles}"
-                                          OnContent="" OffContent="" HorizontalAlignment="Right" />
+                    <!-- 内容多，窗口矮时可以滚动。每一组前面有一个小标题。 -->
+                    <ScrollViewer Classes="page" MaxHeight="{Binding $parent[Window].Bounds.Height, Converter={x:Static views:Converters.MinusPanelMargin}}"
+                                  IsVisible="{Binding IsSettingsOpen}">
+                        <StackPanel Width="270" Spacing="2" Margin="4,4,8,4">
+                            <TextBlock Classes="group" Text="底图" />
+                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto">
+                                <TextBlock Grid.Row="0" Classes="setting" Text="显示底图" />
+                                <ToggleSwitch Grid.Row="0" Grid.Column="1" IsChecked="{Binding Settings.ShowTiles}" />
+                                <TextBlock Grid.Row="1" Classes="setting" Text="亮度" />
+                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.2" Maximum="1"
+                                        Value="{Binding Settings.TileBrightness}" IsEnabled="{Binding Settings.ShowTiles}" />
+                            </Grid>
 
-                            <TextBlock Grid.Row="1" Classes="setting" Text="底图亮度" />
-                            <Slider Grid.Row="1" Grid.Column="1" Minimum="0.2" Maximum="1"
-                                    Value="{Binding Settings.TileBrightness}" IsEnabled="{Binding Settings.ShowTiles}" />
+                            <TextBlock Classes="group" Text="全部线路" />
+                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto">
+                                <TextBlock Grid.Row="0" Classes="setting" Text="明显程度" />
+                                <Slider Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="1"
+                                        Value="{Binding Settings.NetworkOpacity}"
+                                        ToolTip.Tip="拉到最左就不画" />
+                                <TextBlock Grid.Row="1" Classes="setting" Text="粗细" />
+                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.5" Maximum="3"
+                                        Value="{Binding Settings.NetworkWidth}" />
+                            </Grid>
 
-                            <TextBlock Grid.Row="2" Classes="setting" Text="全部线路" />
-                            <Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1"
-                                    Value="{Binding Settings.NetworkOpacity}"
-                                    ToolTip.Tip="所有公交线路画得多明显，拉到最左就不画" />
+                            <TextBlock Classes="group" Text="站点" />
+                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+                                <TextBlock Grid.Row="0" Classes="setting" Text="显示圆点" />
+                                <ToggleSwitch Grid.Row="0" Grid.Column="1" IsChecked="{Binding Settings.ShowStops}" />
+                                <TextBlock Grid.Row="1" Classes="setting" Text="从第几级显示" />
+                                <Slider Grid.Row="1" Grid.Column="1" Minimum="11" Maximum="17" TickFrequency="0.5"
+                                        IsSnapToTickEnabled="True"
+                                        Value="{Binding Settings.StopsMinZoom}" IsEnabled="{Binding Settings.ShowStops}"
+                                        ToolTip.Tip="缩放级别：数字越小，越早（看得越远时）就显示" />
+                                <TextBlock Grid.Row="2" Classes="setting" Text="圆点大小" />
+                                <Slider Grid.Row="2" Grid.Column="1" Minimum="1" Maximum="6"
+                                        Value="{Binding Settings.StopDotSize}" IsEnabled="{Binding Settings.ShowStops}" />
+                                <TextBlock Grid.Row="3" Classes="setting" Text="显示站名" />
+                                <ToggleSwitch Grid.Row="3" Grid.Column="1" IsChecked="{Binding Settings.ShowStopNames}"
+                                              IsEnabled="{Binding Settings.ShowStops}" />
+                                <TextBlock Grid.Row="4" Classes="setting" Text="站名从第几级" />
+                                <Slider Grid.Row="4" Grid.Column="1" Minimum="12" Maximum="18" TickFrequency="0.5"
+                                        IsSnapToTickEnabled="True"
+                                        Value="{Binding Settings.NamesMinZoom}" IsEnabled="{Binding Settings.ShowStopNames}" />
+                                <TextBlock Grid.Row="5" Classes="setting" Text="站名字号" />
+                                <Slider Grid.Row="5" Grid.Column="1" Minimum="9" Maximum="16" TickFrequency="1"
+                                        IsSnapToTickEnabled="True"
+                                        Value="{Binding Settings.LabelSize}" />
+                            </Grid>
 
-                            <TextBlock Grid.Row="3" Classes="setting" Text="站点圆点" />
-                            <ToggleSwitch Grid.Row="3" Grid.Column="1" IsChecked="{Binding Settings.ShowStops}"
-                                          OnContent="" OffContent="" HorizontalAlignment="Right"
-                                          ToolTip.Tip="放大到一定程度后显示站点的圆点" />
+                            <TextBlock Classes="group" Text="路线" />
+                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                                <TextBlock Grid.Row="0" Classes="setting" Text="线的粗细" />
+                                <Slider Grid.Row="0" Grid.Column="1" Minimum="2" Maximum="9"
+                                        Value="{Binding Settings.RouteWidth}" />
+                                <TextBlock Grid.Row="1" Classes="setting" Text="途经站圆点" />
+                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="4"
+                                        Value="{Binding Settings.RouteStopSize}"
+                                        ToolTip.Tip="路线上途经站的小圆点，拉到最左就不画" />
+                                <TextBlock Grid.Row="2" Classes="setting" Text="换乘站圆点" />
+                                <Slider Grid.Row="2" Grid.Column="1" Minimum="3" Maximum="10"
+                                        Value="{Binding Settings.KeyStopSize}"
+                                        ToolTip.Tip="上车、换乘、下车站的大圆点" />
+                                <TextBlock Grid.Row="3" Classes="setting" Text="换乘站字号" />
+                                <Slider Grid.Row="3" Grid.Column="1" Minimum="10" Maximum="18" TickFrequency="1"
+                                        IsSnapToTickEnabled="True"
+                                        Value="{Binding Settings.KeyLabelSize}" />
+                            </Grid>
 
-                            <TextBlock Grid.Row="4" Classes="setting" Text="站名" />
-                            <ToggleSwitch Grid.Row="4" Grid.Column="1" IsChecked="{Binding Settings.ShowStopNames}"
-                                          IsEnabled="{Binding Settings.ShowStops}"
-                                          OnContent="" OffContent="" HorizontalAlignment="Right"
-                                          ToolTip.Tip="再放大一些后显示站名" />
+                            <TextBlock Classes="group" Text="面板" />
+                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto,Auto">
+                                <TextBlock Grid.Row="0" Classes="setting" Text="底色深浅" />
+                                <Slider Grid.Row="0" Grid.Column="1" Minimum="0.1" Maximum="1"
+                                        Value="{Binding Settings.PanelOpacity}"
+                                        ToolTip.Tip="越往左越透，越往右字越清楚" />
+                                <TextBlock Grid.Row="1" Classes="setting" Text="模糊程度" />
+                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="40"
+                                        Value="{Binding Settings.GlassBlur}" />
+                                <TextBlock Grid.Row="2" Classes="setting" Text="颜色浓度" />
+                                <Slider Grid.Row="2" Grid.Column="1" Minimum="0.5" Maximum="2.5"
+                                        Value="{Binding Settings.GlassSaturation}"
+                                        ToolTip.Tip="透过毛玻璃看到的颜色有多浓" />
+                            </Grid>
 
-                            <TextBlock Grid.Row="5" Classes="setting" Text="路线粗细" />
-                            <Slider Grid.Row="5" Grid.Column="1" Minimum="2" Maximum="9"
-                                    Value="{Binding Settings.RouteWidth}" />
+                            <TextBlock Classes="group" Text="动画" />
+                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto">
+                                <TextBlock Grid.Row="0" Classes="setting" Text="播放动画" />
+                                <ToggleSwitch Grid.Row="0" Grid.Column="1" IsChecked="{Binding Settings.Animate}"
+                                              ToolTip.Tip="视野飞过去、路线从起点画到终点" />
+                                <TextBlock Grid.Row="1" Classes="setting" Text="速度" />
+                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.5" Maximum="2.5"
+                                        Value="{Binding Settings.AnimationSpeed}" IsEnabled="{Binding Settings.Animate}" />
+                            </Grid>
 
-                            <TextBlock Grid.Row="6" Classes="setting" Text="毛玻璃模糊" />
-                            <Slider Grid.Row="6" Grid.Column="1" Minimum="0" Maximum="40"
-                                    Value="{Binding Settings.GlassBlur}" />
-
-                            <TextBlock Grid.Row="7" Classes="setting" Text="面板不透明度" />
-                            <Slider Grid.Row="7" Grid.Column="1" Minimum="0.1" Maximum="1"
-                                    Value="{Binding Settings.PanelOpacity}" />
-
-                            <TextBlock Grid.Row="8" Classes="setting" Text="动画" />
-                            <ToggleSwitch Grid.Row="8" Grid.Column="1" IsChecked="{Binding Settings.Animate}"
-                                          OnContent="" OffContent="" HorizontalAlignment="Right"
-                                          ToolTip.Tip="视野飞过去、路线从起点画到终点" />
-                        </Grid>
-                        <Button Classes="link" Content="恢复默认" FontSize="12" Foreground="#9AA5BD"
-                                HorizontalAlignment="Right" Command="{Binding ResetSettingsCommand}" />
-                    </StackPanel>
+                            <Button Classes="link" Content="恢复默认" FontSize="12" Foreground="#9AA5BD" Margin="0,8,0,0"
+                                    HorizontalAlignment="Right" Command="{Binding ResetSettingsCommand}" />
+                        </StackPanel>
+                    </ScrollViewer>
                 </StackPanel>
             </Panel>
         </Border>
@@ -509,15 +575,19 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="vm:LineLink">
                                                 <Button Classes="link row"
+                                                        PointerEntered="OnLineRowEnter" PointerExited="OnLineRowExit"
                                                         Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).ShowLineCommand}"
                                                         CommandParameter="{Binding Line}">
-                                                    <Grid ColumnDefinitions="76,*,Auto">
-                                                        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"
+                                                    <Grid ColumnDefinitions="12,76,*,Auto">
+                                                        <!-- 色条：和地图上这条线路的颜色一致。 -->
+                                                        <Border Width="4" Height="16" CornerRadius="2" Background="{Binding Brush}"
+                                                                HorizontalAlignment="Left" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"
                                                                    TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Grid.Column="1" Text="{Binding Direction}" FontSize="12"
+                                                        <TextBlock Grid.Column="2" Text="{Binding Direction}" FontSize="12"
                                                                    Foreground="#B8C2D9" VerticalAlignment="Center"
                                                                    TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Grid.Column="2" Text="{Binding Note}" FontSize="12"
+                                                        <TextBlock Grid.Column="3" Text="{Binding Note}" FontSize="12"
                                                                    Foreground="#8892AB" VerticalAlignment="Center" Margin="8,0,4,0" />
                                                     </Grid>
                                                 </Button>

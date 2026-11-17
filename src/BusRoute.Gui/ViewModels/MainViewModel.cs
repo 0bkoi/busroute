@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using AvaloniaKit.Settings;
+
 using BusRoute.Core;
+using BusRoute.Core.Data;
 using BusRoute.Core.Model;
 using BusRoute.Core.Routing;
 
@@ -35,6 +39,10 @@ public partial class MainViewModel : ViewModelBase
         _service = service;
         Plans = new ObservableCollection<PlanViewModel>();
         StopSuggester = SuggestStops;
+
+        // 显示设置存在数据库旁边，测试时数据库换成临时文件，设置也跟着换，不会动到平时用的。
+        string settingsFile = Path.Combine(Path.GetDirectoryName(AppData.DatabasePath)!, "display.json");
+        Settings = JsonSettings.LoadAndTrack<DisplaySettings>(settingsFile);
         LineSuggester = SuggestLines;
         StatusText = "共 " + service.Lines.Length + " 条线路，" + service.Stops.Length + " 个站点";
     }
@@ -119,9 +127,9 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>地图上要突出显示的站点：只有在“站点”页时才有。</summary>
-    public Stop? MapStop
+    public StopViewModel? MapStop
     {
-        get { return IsStopTab ? StopDetail?.Stop : null; }
+        get { return IsStopTab ? StopDetail : null; }
     }
 
     /// <summary>右上角的显示设置面板是否展开。</summary>
@@ -129,7 +137,11 @@ public partial class MainViewModel : ViewModelBase
     public partial bool IsSettingsOpen { get; set; }
 
     /// <summary>显示设置，右上角的面板改它，地图读它。</summary>
-    public MapSettings Settings { get; } = new MapSettings();
+    public DisplaySettings Settings { get; }
+
+    /// <summary>站点页里鼠标正指着的那条线路，地图上突出它；没有指着时为 null。</summary>
+    [ObservableProperty]
+    public partial Line? HoveredLine { get; set; }
 
     /// <summary>
     /// 设置面板上点“恢复默认”时执行。
@@ -290,6 +302,60 @@ public partial class MainViewModel : ViewModelBase
             TabIndex = 0;
             SearchIfReady();
         }
+    }
+
+    /// <summary>
+    /// 地图上右键点了一个站时的“从这里出发”：把它填进起点，回到“路线”页，终点也填了就直接查询。
+    /// </summary>
+    /// <param name="stopId">站点编号。</param>
+    public void SetFrom(int stopId)
+    {
+        FromText = _service.GetStopName(stopId);
+        TabIndex = 0;
+        SearchIfReady();
+    }
+
+    /// <summary>
+    /// 地图上右键点了一个站时的“到这里去”。
+    /// </summary>
+    /// <param name="stopId">站点编号。</param>
+    public void SetTo(int stopId)
+    {
+        ToText = _service.GetStopName(stopId);
+        TabIndex = 0;
+        SearchIfReady();
+    }
+
+    /// <summary>
+    /// 找离某个位置最近的站点（地图上右键点空白处时用）。
+    /// </summary>
+    /// <param name="latitude">纬度（GCJ-02，和数据一致）。</param>
+    /// <param name="longitude">经度（GCJ-02）。</param>
+    /// <param name="meters">最近的站点离这里多少米。</param>
+    /// <returns>最近的站点；一个有位置的站点都没有时返回 null。</returns>
+    public Stop? FindNearestStop(double latitude, double longitude, out double meters)
+    {
+        Stop? nearest = null;
+        meters = double.MaxValue;
+        foreach (Stop stop in _service.Stops)
+        {
+            if (stop.Latitude == 0 && stop.Longitude == 0)
+            {
+                continue;
+            }
+
+            // 距离不远，把经纬度的差直接换算成米：纬度 1 度约 111 千米，经度 1 度还要乘纬度的余弦。
+            double north = (stop.Latitude - latitude) * 111320;
+            double east = (stop.Longitude - longitude) * 111320 * Math.Cos(latitude * Math.PI / 180);
+            double distance = Math.Sqrt(north * north + east * east);
+            if (distance < meters)
+            {
+                meters = distance;
+                nearest = stop;
+            }
+        }
+
+        return nearest;
     }
 
     /// <summary>

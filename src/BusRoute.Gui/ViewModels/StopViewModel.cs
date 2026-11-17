@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 
+using Avalonia.Media;
+
 using BusRoute.Core;
 using BusRoute.Core.Model;
 
@@ -22,19 +24,47 @@ public class StopViewModel
         Name = stop.Name;
 
         // 把所有线路看一遍，站点序列里有这个站的就是经过它的线路。
+        // 编号相同的线路（同一路车的两个方向）用同一种颜色，不同编号依次取下一种颜色。
         Lines = new List<LineLink>();
+        Dictionary<string, Color> colorOfName = new Dictionary<string, Color>();
         foreach (Line line in service.Lines)
         {
             int index = Array.IndexOf(line.StopIds, stop.Id);
             if (index >= 0)
             {
+                string name = LineViewModel.ShortName(line);
+                if (!colorOfName.ContainsKey(name))
+                {
+                    colorOfName[name] = LineColors[colorOfName.Count % LineColors.Length];
+                }
+
                 string direction = "开往 " + service.GetStopName(line.StopIds[line.StopIds.Length - 1]);
-                Lines.Add(new LineLink(line, LineViewModel.ShortName(line), direction, "第 " + (index + 1) + " 站"));
+                Lines.Add(new LineLink(line, name, direction, "第 " + (index + 1) + " 站", colorOfName[name]));
             }
         }
 
         SummaryText = Lines.Count == 0 ? "没有线路经过这个站" : "经过 " + Lines.Count + " 条线路（分方向计）";
     }
+
+    /// <summary>
+    /// 经过同一个站的各条线路依次使用的颜色。12 种在深色底上都看得清、互相也分得开；
+    /// 一个站经过的线路编号一般不超过 12 个，超过时循环使用。
+    /// </summary>
+    public static readonly Color[] LineColors =
+    {
+        Color.Parse("#4FC3F7"),
+        Color.Parse("#FF8A65"),
+        Color.Parse("#81C784"),
+        Color.Parse("#BA68C8"),
+        Color.Parse("#FFD54F"),
+        Color.Parse("#F06292"),
+        Color.Parse("#4DB6AC"),
+        Color.Parse("#9575CD"),
+        Color.Parse("#AED581"),
+        Color.Parse("#FFB74D"),
+        Color.Parse("#64B5F6"),
+        Color.Parse("#E57373"),
+    };
 
     /// <summary>对应的站点，地图突出显示它。</summary>
     public Stop Stop { get; }
@@ -61,8 +91,11 @@ public class LineLink
     /// <param name="name">线路编号。</param>
     /// <param name="direction">开往哪里。</param>
     /// <param name="note">补充说明：这个站是线路的第几站。</param>
-    public LineLink(Line line, string name, string direction, string note)
+    /// <param name="color">这条线路在地图上的颜色。</param>
+    public LineLink(Line line, string name, string direction, string note, Color color)
     {
+        Color = color;
+        Brush = new SolidColorBrush(color);
         Line = line;
         Name = name;
         Direction = direction;
@@ -71,6 +104,12 @@ public class LineLink
 
     /// <summary>线路。</summary>
     public Line Line { get; }
+
+    /// <summary>这条线路在地图上的颜色。</summary>
+    public Color Color { get; }
+
+    /// <summary>同一个颜色的画刷，面板上那一行左边的色条用它。</summary>
+    public IBrush Brush { get; }
 
     /// <summary>线路编号，例如“D1路”。</summary>
     public string Name { get; }

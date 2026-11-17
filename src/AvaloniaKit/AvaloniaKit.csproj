@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 和公交系统无关的通用界面零件：地图（投影、视野、瓦片底图、大量折线）、毛玻璃、设置的保存。
+       这个项目不引用任何 BusRoute 的代码，整个目录拷到别的 Avalonia 项目里就能用。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Skia" Version="12.1.1" />
+  </ItemGroup>
+</Project>

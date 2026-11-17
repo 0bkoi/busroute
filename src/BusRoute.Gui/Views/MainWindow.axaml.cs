@@ -2,6 +2,11 @@ using System;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+
+using BusRoute.Core.Model;
 
 using BusRoute.Gui.ViewModels;
 
@@ -12,6 +17,9 @@ namespace BusRoute.Gui.Views;
 /// </summary>
 public partial class MainWindow : Window
 {
+    /// <summary>定时检查有没有输入框在用的计时器，见构造函数里的说明。</summary>
+    private readonly DispatcherTimer _caretTimer;
+
     /// <summary>
     /// 创建主窗口并加载界面布局。
     /// </summary>
@@ -35,6 +43,30 @@ public partial class MainWindow : Window
                 Map.SettingsArea = SettingsPanel.Bounds;
             }
         };
+
+        // 面板上有东西在变（鼠标移过按钮、打字、滚动……）时，让地图整个重画一小段时间，
+        // 毛玻璃才不会出现一块一块的。原因见 MapView.KeepFresh 的说明。
+        // handledEventsToo 表示别的控件已经处理过的事件也要收到。
+        AddHandler(PointerMovedEvent, OnAnyInput, RoutingStrategies.Tunnel, true);
+        AddHandler(PointerPressedEvent, OnAnyInput, RoutingStrategies.Tunnel, true);
+        AddHandler(PointerReleasedEvent, OnAnyInput, RoutingStrategies.Tunnel, true);
+        AddHandler(PointerWheelChangedEvent, OnAnyInput, RoutingStrategies.Tunnel, true);
+        AddHandler(KeyDownEvent, OnAnyInput, RoutingStrategies.Tunnel, true);
+        AddHandler(TextInputEvent, OnAnyInput, RoutingStrategies.Tunnel, true);
+
+        // 输入框里的光标会一闪一闪，每闪一下它那一小块也会单独重画，所以有输入框在用时也要定时整个重画。
+        _caretTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _caretTimer.Tick += (sender, e) =>
+        {
+            if (FocusManager?.GetFocusedElement() is TextBox)
+            {
+                Map.KeepFresh(0.35);
+            }
+        };
+        _caretTimer.Start();
+
+        // 在地图上右键：弹出菜单。
+        Map.MapMenuRequested += ShowMapMenu;
 
         // 在地图上点了一个站点：跳到“站点”页看它。
         Map.StopClicked += stopId =>
@@ -83,5 +115,107 @@ public partial class MainWindow : Window
         {
             viewModel.PickStop(true);
         }
+    }
+
+    /// <summary>
+    /// 窗口里有任何鼠标或键盘操作：不是在地图上的，就让地图整个重画一小段时间（等按钮变色之类的过渡动画走完）。
+    /// </summary>
+    /// <param name="sender">窗口。</param>
+    /// <param name="e">事件参数。</param>
+    private void OnAnyInput(object? sender, RoutedEventArgs e)
+    {
+        if (e.Source != Map)
+        {
+            Map.KeepFresh(0.4);
+        }
+    }
+
+    /// <summary>
+    /// 站点页里鼠标移到一条线路上：地图上突出这条线路。
+    /// </summary>
+    /// <param name="sender">那一行的按钮。</param>
+    /// <param name="e">事件参数，用不到。</param>
+    private void OnLineRowEnter(object? sender, PointerEventArgs e)
+    {
+        if (DataContext is MainViewModel viewModel && sender is Control { DataContext: LineLink link })
+        {
+            viewModel.HoveredLine = link.Line;
+        }
+    }
+
+    /// <summary>
+    /// 鼠标离开那一行：地图恢复原样。
+    /// </summary>
+    /// <param name="sender">那一行的按钮。</param>
+    /// <param name="e">事件参数，用不到。</param>
+    private void OnLineRowExit(object? sender, PointerEventArgs e)
+    {
+        if (DataContext is MainViewModel viewModel)
+        {
+            viewModel.HoveredLine = null;
+        }
+    }
+
+    /// <summary>
+    /// 在地图上点了右键：弹出菜单。点在站点上，菜单是对这个站的操作；
+    /// 点在空白处，先找离这里最近的站，菜单是对那个站的操作。
+    /// </summary>
+    /// <param name="stopId">点中的站点编号；没点中站点时是 -1。</param>
+    /// <param name="latitude">点的位置的纬度。</param>
+    /// <param name="longitude">点的位置的经度。</param>
+    private void ShowMapMenu(int stopId, double latitude, double longitude)
+    {
+        if (DataContext is not MainViewModel viewModel)
+        {
+            return;
+        }
+
+        // 第一行是说明，不能点。
+        string title;
+        if (stopId >= 0)
+        {
+            title = viewModel.Service.GetStopName(stopId);
+        }
+        else
+        {
+            Stop? nearest = viewModel.FindNearestStop(latitude, longitude, out double meters);
+            if (nearest == null)
+            {
+                return;
+            }
+
+            stopId = nearest.Id;
+            title = "最近的站：" + nearest.Name + "（约 " + Math.Round(meters) + " 米）";
+        }
+
+        int id = stopId;
+        ContextMenu menu = new ContextMenu();
+        menu.Items.Add(new MenuItem { Header = title, IsEnabled = false });
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MenuEntry("查看这个站", () => viewModel.ShowStopCommand.Execute(id)));
+        menu.Items.Add(MenuEntry("从这里出发", () => viewModel.SetFrom(id)));
+        menu.Items.Add(MenuEntry("到这里去", () => viewModel.SetTo(id)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem
+        {
+            Header = "纬度 " + latitude.ToString("F5") + "，经度 " + longitude.ToString("F5"),
+            IsEnabled = false,
+        });
+
+        // 菜单出现在鼠标的位置。
+        menu.Open(Map);
+    }
+
+    /// <summary>
+    /// 生成一个菜单项。
+    /// </summary>
+    /// <param name="text">菜单项上的字。</param>
+    /// <param name="action">点了以后做什么。</param>
+    /// <returns>菜单项。</returns>
+    private static MenuItem MenuEntry(string text, Action action)
+    {
+        MenuItem item = new MenuItem { Header = text };
+        item.Click += (sender, e) => action();
+        return item;
     }
 }
