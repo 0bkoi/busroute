@@ -29,6 +29,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 有 CARTO 的密钥文件（不进仓库）时复制到程序旁边，底图就改用 CARTO 的深色底图。 -->
+    <Content Include="..\..\.secret\carto.key" Link="carto.key" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\.secret\carto.key')" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\BusRoute.Core\BusRoute.Core.csproj" />
   </ItemGroup>
 </Project>

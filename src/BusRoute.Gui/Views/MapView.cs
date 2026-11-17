@@ -43,6 +43,10 @@ public class MapView : Control
     public static readonly StyledProperty<Rect> PanelAreaProperty =
         AvaloniaProperty.Register<MapView, Rect>(nameof(PanelArea));
 
+    /// <summary>是否显示站点的圆点和站名。由界面上的开关绑定传进来。</summary>
+    public static readonly StyledProperty<bool> ShowStopsProperty =
+        AvaloniaProperty.Register<MapView, bool>(nameof(ShowStops), true);
+
     /// <summary>查询面板的圆角半径，毛玻璃的形状要和它一致。</summary>
     private const float PanelCornerRadius = 16;
 
@@ -64,8 +68,8 @@ public class MapView : Control
     /// <summary>缩放级别小于这个值时不画站点圆点（看全城时站点太密）。</summary>
     private const double ShowStopsZoom = 13.5;
 
-    /// <summary>屏幕里的站点不超过这个数时才显示站名，否则文字会叠在一起。</summary>
-    private const int MaxLabeledStops = 60;
+    /// <summary>缩放级别达到这个值才显示站名。</summary>
+    private const double ShowStopNamesZoom = 15;
 
     /// <summary>世界坐标的原点：南京市中心。坐标取相对于它的差值，数值小，画图时精度高。</summary>
     private static readonly Point Origin = Mercator(32.06, 118.78);
@@ -109,7 +113,7 @@ public class MapView : Control
     static MapView()
     {
         // 这几个属性一变，框架就自动重新调用 Render。
-        AffectsRender<MapView>(ServiceProperty, PlanProperty, PanelAreaProperty);
+        AffectsRender<MapView>(ServiceProperty, PlanProperty, PanelAreaProperty, ShowStopsProperty);
     }
 
     /// <summary>
@@ -143,6 +147,13 @@ public class MapView : Control
     {
         get { return GetValue(PanelAreaProperty); }
         set { SetValue(PanelAreaProperty, value); }
+    }
+
+    /// <summary>是否显示站点的圆点和站名。</summary>
+    public bool ShowStops
+    {
+        get { return GetValue(ShowStopsProperty); }
+        set { SetValue(ShowStopsProperty, value); }
     }
 
     /// <summary>当前的缩放级别，由比例换算而来：每大 1 级，画面放大一倍。</summary>
@@ -628,12 +639,12 @@ public class MapView : Control
     }
 
     /// <summary>
-    /// 画站点。看全城时不画；放大到一定程度画圆点；屏幕里的站点足够少时再加上站名。
+    /// 画站点。开关关着时不画；看全城时不画；放大到一定程度画圆点；再放大就加上站名。
     /// </summary>
     /// <param name="context">画图工具。</param>
     private void DrawStops(DrawingContext context)
     {
-        if (Service == null || Zoom < ShowStopsZoom)
+        if (Service == null || !ShowStops || Zoom < ShowStopsZoom)
         {
             return;
         }
@@ -654,12 +665,17 @@ public class MapView : Control
             context.DrawEllipse(StopBrush, null, ToScreen(_stopPositions[stop.Id]), 2.5, 2.5);
         }
 
-        if (visible.Count <= MaxLabeledStops)
+        if (Zoom < ShowStopNamesZoom)
         {
-            foreach (Stop stop in visible)
-            {
-                DrawLabel(context, stop.Name, ToScreen(_stopPositions[stop.Id]), LabelBrush, 11);
-            }
+            return;
+        }
+
+        // 站名一个一个写，会和已经写了的站名重叠的就不写。
+        // 这样站点稀的地方每个都有名字，密的地方显示其中一部分，再放大就都出来了。
+        List<Rect> usedAreas = new List<Rect>();
+        foreach (Stop stop in visible)
+        {
+            DrawLabel(context, stop.Name, ToScreen(_stopPositions[stop.Id]), LabelBrush, 11, usedAreas, true);
         }
     }
 
@@ -758,13 +774,15 @@ public class MapView : Control
     /// <param name="brush">文字颜色。</param>
     /// <param name="size">字号。</param>
     /// <param name="usedAreas">已经写了字的位置；传了的话会避开它们，并把这次写的位置加进去。</param>
+    /// <param name="skipIfCrowded">和已有的文字重叠时怎么办：true 是这一行不写了，false 是往下挪到不重叠的地方再写。</param>
     private static void DrawLabel(
         DrawingContext context,
         string text,
         Point anchor,
         IBrush brush,
         double size,
-        List<Rect>? usedAreas = null)
+        List<Rect>? usedAreas = null,
+        bool skipIfCrowded = false)
     {
         FormattedText formatted = new FormattedText(
             text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, LabelTypeface, size, brush);
@@ -773,6 +791,11 @@ public class MapView : Control
 
         if (usedAreas != null)
         {
+            if (skipIfCrowded && usedAreas.Exists(used => used.Intersects(back)))
+            {
+                return;
+            }
+
             // 和已有的文字重叠就往下挪一行，直到不重叠。两个换乘站挨得很近时会用到。
             while (usedAreas.Exists(used => used.Intersects(back)))
             {

@@ -63,6 +63,10 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     public partial string DirectText { get; set; } = "";
 
+    /// <summary>地图上是否显示站点的圆点和站名，对应右上角的开关。</summary>
+    [ObservableProperty]
+    public partial bool ShowStops { get; set; } = true;
+
     /// <summary>查出来的待选方案。</summary>
     public ObservableCollection<PlanViewModel> Plans { get; }
 
