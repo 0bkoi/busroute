@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:BusRoute.Gui.ViewModels"
+        xmlns:views="using:BusRoute.Gui.Views"
         x:Class="BusRoute.Gui.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/avalonia-logo.ico"
@@ -103,10 +104,11 @@
             </DockPanel>
         </Border>
 
-        <!-- ============ 右栏：地图（下一步实现） ============ -->
-        <Border Grid.Column="1" Background="#0B1020">
-            <TextBlock Text="线网地图" Foreground="#2A3350" FontSize="28"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-        </Border>
+        <!-- ============ 右栏：地图 ============ -->
+        <!-- 地图是自己画的控件（Views/MapView.cs）。它需要的两样东西通过绑定传进去：
+             全部线路和站点（Service），以及要高亮的方案（SelectedPlan）。 -->
+        <views:MapView Grid.Column="1"
+                       Service="{Binding Service}"
+                       Plan="{Binding SelectedPlan}" />
     </Grid>
 </Window>
