@@ -35,7 +35,7 @@ public class RoutePlannerTests
     [Fact]
     public void ShortestTimePlanHasTwoSegmentsAndCountsWaiting()
     {
-        Itinerary? plan = RoutePlanner.Plan(BuildGraph(), A, Z, Strategy.ShortestTime);
+        Itinerary? plan = RoutePlanner.Plan(BuildGraph(), A, Z, new RouteOptions(Strategy.ShortestTime));
 
         Assert.NotNull(plan);
         Assert.Equal(2, plan.Segments.Count);
@@ -49,7 +49,7 @@ public class RoutePlannerTests
     [Fact]
     public void SegmentsListStopsAndCarryLineInfo()
     {
-        Itinerary plan = RoutePlanner.Plan(BuildGraph(), A, Z, Strategy.ShortestTime)!;
+        Itinerary plan = RoutePlanner.Plan(BuildGraph(), A, Z, new RouteOptions(Strategy.ShortestTime))!;
 
         // 第一段：快线甲，A 上车，8 号站下车。
         Assert.Equal("快线甲", plan.Segments[0].Line.Name);
@@ -66,7 +66,7 @@ public class RoutePlannerTests
     [Fact]
     public void FewestTransfersPlanIsDirect()
     {
-        Itinerary plan = RoutePlanner.Plan(BuildGraph(), A, Z, Strategy.FewestTransfers)!;
+        Itinerary plan = RoutePlanner.Plan(BuildGraph(), A, Z, new RouteOptions(Strategy.FewestTransfers))!;
 
         Assert.Equal(0, plan.TransferCount);
         Assert.Equal(0, plan.WaitMinutes);
@@ -77,7 +77,7 @@ public class RoutePlannerTests
     [Fact]
     public void FewestStopsPlanRidesTwoStops()
     {
-        Itinerary plan = RoutePlanner.Plan(BuildGraph(), A, Z, Strategy.FewestStops)!;
+        Itinerary plan = RoutePlanner.Plan(BuildGraph(), A, Z, new RouteOptions(Strategy.FewestStops))!;
 
         Assert.Equal(2, plan.StopCount);
         Assert.Equal(45, plan.TotalMinutes);
@@ -87,7 +87,7 @@ public class RoutePlannerTests
     public void PartialRideOnlyCountsStopsActuallyRidden()
     {
         // 从直达线中间的 3 号站坐到 5 号站：只坐两站，12 分钟。
-        Itinerary plan = RoutePlanner.Plan(BuildGraph(), 3, 5, Strategy.ShortestTime)!;
+        Itinerary plan = RoutePlanner.Plan(BuildGraph(), 3, 5, new RouteOptions(Strategy.ShortestTime))!;
 
         Assert.Single(plan.Segments);
         Assert.Equal(new List<int> { 3, 4, 5 }, plan.Segments[0].StopIds);
@@ -97,13 +97,13 @@ public class RoutePlannerTests
     [Fact]
     public void UnreachableGivesNull()
     {
-        Assert.Null(RoutePlanner.Plan(BuildGraph(), Z, A, Strategy.ShortestTime));
+        Assert.Null(RoutePlanner.Plan(BuildGraph(), Z, A, new RouteOptions(Strategy.ShortestTime)));
     }
 
     [Fact]
     public void SameStopIsRejected()
     {
-        Assert.Throws<ArgumentException>(() => RoutePlanner.Plan(BuildGraph(), A, A, Strategy.ShortestTime));
+        Assert.Throws<ArgumentException>(() => RoutePlanner.Plan(BuildGraph(), A, A, new RouteOptions(Strategy.ShortestTime)));
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public class RoutePlannerTests
     [Fact]
     public void WalksBetweenNearbyStopsToTransfer()
     {
-        Itinerary plan = RoutePlanner.Plan(BuildWalkNetwork(), 21, 24, Strategy.ShortestTime)!;
+        Itinerary plan = RoutePlanner.Plan(BuildWalkNetwork(), 21, 24, new RouteOptions(Strategy.ShortestTime))!;
 
         Assert.Equal(2, plan.Segments.Count);
         Assert.Equal(new List<int> { 21, 22 }, plan.Segments[0].StopIds);
@@ -165,7 +165,7 @@ public class RoutePlannerTests
     public void WalkLimitBelowTheGapMakesItUnreachable()
     {
         // 步行上限 300 米，走不到 R，就到不了。
-        Assert.Null(RoutePlanner.Plan(BuildWalkNetwork(), 21, 24, Strategy.ShortestTime, 300));
+        Assert.Null(RoutePlanner.Plan(BuildWalkNetwork(), 21, 24, new RouteOptions(Strategy.ShortestTime, 300)));
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public class RoutePlannerTests
     {
         // 起点是 P 南边约 200 米的一个位置（步行约 290 米），终点是 S 站。
         Endpoint from = Endpoint.AtLocation(new GeoPoint(31.998, 118.700));
-        Itinerary plan = RoutePlanner.Plan(BuildWalkNetwork(), from, Endpoint.AtStop(24), Strategy.ShortestTime, 500)!;
+        Itinerary plan = RoutePlanner.Plan(BuildWalkNetwork(), from, Endpoint.AtStop(24), new RouteOptions(Strategy.ShortestTime, 500))!;
 
         Assert.Equal(21, plan.Segments[0].StopIds[0]);
         Assert.InRange(plan.Segments[0].WalkMetersBefore, 280, 300);
@@ -185,7 +185,7 @@ public class RoutePlannerTests
     {
         // 终点是 S 北边约 100 米的一个位置。
         Endpoint to = Endpoint.AtLocation(new GeoPoint(32.051, 118.700));
-        Itinerary plan = RoutePlanner.Plan(BuildWalkNetwork(), Endpoint.AtStop(21), to, Strategy.ShortestTime, 500)!;
+        Itinerary plan = RoutePlanner.Plan(BuildWalkNetwork(), Endpoint.AtStop(21), to, new RouteOptions(Strategy.ShortestTime, 500))!;
 
         Assert.Equal(24, plan.Segments[plan.Segments.Count - 1].StopIds[^1]);
         Assert.InRange(plan.FinalWalkMeters, 130, 160);
@@ -195,7 +195,7 @@ public class RoutePlannerTests
     public void VeryCloseStopsAreJustAWalk()
     {
         // Q 到 R 只有几百米，直接走过去，不用坐车。
-        Itinerary plan = RoutePlanner.Plan(BuildWalkNetwork(), 22, 23, Strategy.ShortestTime)!;
+        Itinerary plan = RoutePlanner.Plan(BuildWalkNetwork(), 22, 23, new RouteOptions(Strategy.ShortestTime))!;
 
         Assert.Empty(plan.Segments);
         Assert.InRange(plan.FinalWalkMeters, 380, 400);

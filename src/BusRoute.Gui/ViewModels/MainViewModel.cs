@@ -454,7 +454,7 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
 
-        List<PlanOption> options = _service.PlanAll(from.Endpoint, to.Endpoint, Query.MaxWalkMeters);
+        List<PlanOption> options = _service.PlanAll(from.Endpoint, to.Endpoint, new RouteOptions { MaxWalkMeters = Query.MaxWalkMeters });
         if (options.Count == 0 && (NoStopNearby(from, "起点") || NoStopNearby(to, "终点")))
         {
             return;

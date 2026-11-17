@@ -53,7 +53,7 @@ public class PathFinderTests
     public void ShortestTimeTakesFastLines()
     {
         TransitGraph graph = BuildNetwork();
-        List<int>? path = PathFinder.FindPath(graph, A, Z, Strategy.ShortestTime);
+        List<int>? path = PathFinder.FindPath(graph, A, Z, new RouteOptions(Strategy.ShortestTime));
 
         Assert.NotNull(path);
         Assert.Equal(new List<string> { "快线甲", "快线乙" }, LineNames(graph, path));
@@ -63,7 +63,7 @@ public class PathFinderTests
     public void FewestTransfersTakesDirectLine()
     {
         TransitGraph graph = BuildNetwork();
-        List<int>? path = PathFinder.FindPath(graph, A, Z, Strategy.FewestTransfers);
+        List<int>? path = PathFinder.FindPath(graph, A, Z, new RouteOptions(Strategy.FewestTransfers));
 
         Assert.NotNull(path);
         Assert.Equal(new List<string> { "直达线" }, LineNames(graph, path));
@@ -73,7 +73,7 @@ public class PathFinderTests
     public void FewestStopsTakesSlowLines()
     {
         TransitGraph graph = BuildNetwork();
-        List<int>? path = PathFinder.FindPath(graph, A, Z, Strategy.FewestStops);
+        List<int>? path = PathFinder.FindPath(graph, A, Z, new RouteOptions(Strategy.FewestStops));
 
         Assert.NotNull(path);
         Assert.Equal(new List<string> { "慢线甲", "慢线乙" }, LineNames(graph, path));
@@ -83,7 +83,7 @@ public class PathFinderTests
     public void PathStartsAtOriginAndEndsAtDestination()
     {
         TransitGraph graph = BuildNetwork();
-        List<int>? path = PathFinder.FindPath(graph, A, Z, Strategy.ShortestTime);
+        List<int>? path = PathFinder.FindPath(graph, A, Z, new RouteOptions(Strategy.ShortestTime));
 
         Assert.NotNull(path);
         Assert.Equal(A, graph.GetStopId(path[0]));
@@ -94,21 +94,21 @@ public class PathFinderTests
     public void ReturnsNullWhenUnreachable()
     {
         // 线路都是单方向的，从 Z 回不到 A。
-        Assert.Null(PathFinder.FindPath(BuildNetwork(), Z, A, Strategy.ShortestTime));
+        Assert.Null(PathFinder.FindPath(BuildNetwork(), Z, A, new RouteOptions(Strategy.ShortestTime)));
     }
 
     [Fact]
     public void ReturnsNullWhenStopIsUnknown()
     {
-        Assert.Null(PathFinder.FindPath(BuildNetwork(), 999, Z, Strategy.ShortestTime));
-        Assert.Null(PathFinder.FindPath(BuildNetwork(), A, 999, Strategy.ShortestTime));
+        Assert.Null(PathFinder.FindPath(BuildNetwork(), 999, Z, new RouteOptions(Strategy.ShortestTime)));
+        Assert.Null(PathFinder.FindPath(BuildNetwork(), A, 999, new RouteOptions(Strategy.ShortestTime)));
     }
 
     [Fact]
     public void SameOriginAndDestinationStaysPut()
     {
         TransitGraph graph = BuildNetwork();
-        List<int>? path = PathFinder.FindPath(graph, A, A, Strategy.ShortestTime);
+        List<int>? path = PathFinder.FindPath(graph, A, A, new RouteOptions(Strategy.ShortestTime));
 
         // 起点是 A 的到站节点，终点是 A 的出发节点，中间是一条“原地不走”的边，不坐车。
         Assert.NotNull(path);

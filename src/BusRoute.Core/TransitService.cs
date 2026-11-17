@@ -139,7 +139,7 @@ public class TransitService
     }
 
     /// <summary>
-    /// 规划乘车方案。
+    /// 规划乘车方案（站到站，步行上限用默认值）。
     /// </summary>
     /// <param name="fromStopId">起点站编号。</param>
     /// <param name="toStopId">终点站编号。</param>
@@ -147,7 +147,7 @@ public class TransitService
     /// <returns>乘车方案；到不了时返回 null。</returns>
     public Itinerary? Plan(int fromStopId, int toStopId, Strategy strategy)
     {
-        return RoutePlanner.Plan(_graph, fromStopId, toStopId, strategy);
+        return RoutePlanner.Plan(_graph, fromStopId, toStopId, new RouteOptions(strategy));
     }
 
     /// <summary>
@@ -155,55 +155,55 @@ public class TransitService
     /// </summary>
     /// <param name="from">起点。</param>
     /// <param name="to">终点。</param>
-    /// <param name="strategy">选路策略。</param>
-    /// <param name="maxWalkMeters">每一段步行最多走多少米，不超过 <see cref="TransitGraph.MaxWalkEdgeMeters"/>。</param>
+    /// <param name="options">查询条件。步行上限不超过 <see cref="TransitGraph.MaxWalkEdgeMeters"/>（图里只建了这么远的步行边）。</param>
     /// <returns>出行方案；到不了时返回 null。</returns>
-    public Itinerary? Plan(Endpoint from, Endpoint to, Strategy strategy, int maxWalkMeters)
+    public Itinerary? Plan(Endpoint from, Endpoint to, RouteOptions options)
     {
-        return RoutePlanner.Plan(_graph, from, to, strategy, Math.Min(maxWalkMeters, TransitGraph.MaxWalkEdgeMeters));
+        return RoutePlanner.Plan(_graph, from, to, options);
+    }
+
+    /// <summary>
+    /// 三种策略各算一个方案，供用户比较和挑选（站到站，步行上限用默认值）。
+    /// </summary>
+    /// <param name="fromStopId">起点站编号。</param>
+    /// <param name="toStopId">终点站编号。</param>
+    /// <returns>互不相同的方案，按“时间最短、换乘最少、站数最少”的顺序；到不了时返回空列表。</returns>
+    public List<PlanOption> PlanAll(int fromStopId, int toStopId)
+    {
+        return PlanAll(Endpoint.AtStop(fromStopId), Endpoint.AtStop(toStopId), new RouteOptions());
     }
 
     /// <summary>
     /// 三种策略各算一个方案，供用户比较和挑选。不同策略可能算出同一个方案，
     /// 相同的合并成一个，标签写在一起。命令行界面和图形界面的路线查询都用它。
     /// </summary>
-    /// <param name="fromStopId">起点站编号。</param>
-    /// <param name="toStopId">终点站编号。</param>
-    /// <returns>互不相同的方案，按“时间最短、换乘最少、站数最少”的顺序；到不了时返回空列表。步行上限用默认值。</returns>
-    public List<PlanOption> PlanAll(int fromStopId, int toStopId)
-    {
-        return PlanAll(Endpoint.AtStop(fromStopId), Endpoint.AtStop(toStopId), PathFinder.DefaultMaxWalkMeters);
-    }
-
-    /// <summary>
-    /// 三种策略各算一个方案，相同的合并。起点和终点可以是站点，也可以是任意位置。
-    /// </summary>
     /// <param name="from">起点。</param>
     /// <param name="to">终点。</param>
-    /// <param name="maxWalkMeters">每一段步行最多走多少米。</param>
+    /// <param name="options">查询条件。其中的策略不用管，三种策略都会算一遍。</param>
     /// <returns>互不相同的方案，按“时间最短、换乘最少、站数最少”的顺序；到不了时返回空列表。</returns>
-    public List<PlanOption> PlanAll(Endpoint from, Endpoint to, int maxWalkMeters)
+    public List<PlanOption> PlanAll(Endpoint from, Endpoint to, RouteOptions options)
     {
         Strategy[] strategies = { Strategy.ShortestTime, Strategy.FewestTransfers, Strategy.FewestStops };
         string[] names = { "时间最短", "换乘最少", "站数最少" };
 
-        List<PlanOption> options = new List<PlanOption>();
+        List<PlanOption> result = new List<PlanOption>();
         for (int i = 0; i < strategies.Length; i++)
         {
-            Itinerary? plan = Plan(from, to, strategies[i], maxWalkMeters);
+            // 其他条件不变，只换策略。
+            Itinerary? plan = Plan(from, to, options with { Strategy = strategies[i] });
             if (plan == null)
             {
                 // 一种策略到不了，其他策略也到不了。
-                return options;
+                return result;
             }
 
             // 和前面已有的方案比较，相同就只把标签并过去。
             bool merged = false;
-            for (int k = 0; k < options.Count; k++)
+            for (int k = 0; k < result.Count; k++)
             {
-                if (IsSamePlan(options[k].Itinerary, plan))
+                if (IsSamePlan(result[k].Itinerary, plan))
                 {
-                    options[k] = new PlanOption(options[k].Label + " / " + names[i], options[k].Itinerary);
+                    result[k] = new PlanOption(result[k].Label + " / " + names[i], result[k].Itinerary);
                     merged = true;
                     break;
                 }
@@ -211,11 +211,11 @@ public class TransitService
 
             if (!merged)
             {
-                options.Add(new PlanOption(names[i], plan));
+                result.Add(new PlanOption(names[i], plan));
             }
         }
 
-        return options;
+        return result;
     }
 
     /// <summary>

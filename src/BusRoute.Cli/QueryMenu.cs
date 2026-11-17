@@ -12,7 +12,7 @@ namespace BusRoute.Cli;
 internal static class QueryMenu
 {
     /// <summary>步行上限（米）：换乘时、以及起点终点和车站之间，每一段最多走多远。在“步行设置”里改。</summary>
-    private static int _maxWalkMeters = PathFinder.DefaultMaxWalkMeters;
+    private static int _maxWalkMeters = RouteOptions.DefaultMaxWalkMeters;
 
     /// <summary>
     /// 普通用户的主菜单。
@@ -121,7 +121,7 @@ internal static class QueryMenu
         }
 
         // 二、三种策略各算一个方案，相同的已经合并。
-        List<PlanOption> options = service.PlanAll(Endpoint.AtStop(from.Id), Endpoint.AtStop(to.Id), _maxWalkMeters);
+        List<PlanOption> options = service.PlanAll(Endpoint.AtStop(from.Id), Endpoint.AtStop(to.Id), new RouteOptions { MaxWalkMeters = _maxWalkMeters });
         if (options.Count == 0)
         {
             // 题目要求：无法匹配到公交路线时给出提示。

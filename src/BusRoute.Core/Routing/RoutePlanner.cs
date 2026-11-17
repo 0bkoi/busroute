@@ -13,19 +13,17 @@ public static class RoutePlanner
     /// <param name="graph">公交图。</param>
     /// <param name="fromStopId">起点站编号。</param>
     /// <param name="toStopId">终点站编号。</param>
-    /// <param name="strategy">选路策略。</param>
-    /// <param name="maxWalkMeters">最多走多少米。</param>
+    /// <param name="options">查询条件：策略和步行上限。</param>
     /// <returns>乘车方案；到不了时返回 null。</returns>
     /// <exception cref="ArgumentException">起点和终点是同一个站时抛出。</exception>
-    public static Itinerary? Plan(
-        TransitGraph graph, int fromStopId, int toStopId, Strategy strategy, int maxWalkMeters = PathFinder.DefaultMaxWalkMeters)
+    public static Itinerary? Plan(TransitGraph graph, int fromStopId, int toStopId, RouteOptions options)
     {
         if (fromStopId == toStopId)
         {
             throw new ArgumentException("起点和终点不能是同一个站。", nameof(toStopId));
         }
 
-        return Plan(graph, Endpoint.AtStop(fromStopId), Endpoint.AtStop(toStopId), strategy, maxWalkMeters);
+        return Plan(graph, Endpoint.AtStop(fromStopId), Endpoint.AtStop(toStopId), options);
     }
 
     /// <summary>
@@ -34,14 +32,13 @@ public static class RoutePlanner
     /// <param name="graph">公交图。</param>
     /// <param name="from">起点。</param>
     /// <param name="to">终点。</param>
-    /// <param name="strategy">选路策略。</param>
-    /// <param name="maxWalkMeters">每一段步行最多走多少米。</param>
+    /// <param name="options">查询条件：策略和步行上限。</param>
     /// <returns>出行方案；到不了时返回 null。</returns>
-    public static Itinerary? Plan(TransitGraph graph, Endpoint from, Endpoint to, Strategy strategy, int maxWalkMeters)
+    public static Itinerary? Plan(TransitGraph graph, Endpoint from, Endpoint to, RouteOptions options)
     {
-        List<WalkLink> starts = graph.StartLinks(from, maxWalkMeters);
-        List<WalkLink> ends = graph.EndLinks(to, maxWalkMeters);
-        List<int>? path = PathFinder.FindPath(graph, starts, ends, strategy, maxWalkMeters);
+        List<WalkLink> starts = graph.StartLinks(from, options.MaxWalkMeters);
+        List<WalkLink> ends = graph.EndLinks(to, options.MaxWalkMeters);
+        List<int>? path = PathFinder.FindPath(graph, starts, ends, options);
         if (path == null)
         {
             return null;

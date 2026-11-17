@@ -15,5 +15,5 @@ public partial class QuerySettings : ViewModelBase
 
     /// <summary>每一段步行最多走多少米：换乘时，以及起点终点和车站之间。</summary>
     [ObservableProperty]
-    public partial int MaxWalkMeters { get; set; } = PathFinder.DefaultMaxWalkMeters;
+    public partial int MaxWalkMeters { get; set; } = RouteOptions.DefaultMaxWalkMeters;
 }

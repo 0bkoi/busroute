@@ -5,41 +5,8 @@ namespace BusRoute.Core.Routing;
 /// </summary>
 public static class PathFinder
 {
-    /// <summary>默认的步行上限（米）：换乘时、以及从起点走到车站、从车站走到终点时，最多走这么远。</summary>
-    public const int DefaultMaxWalkMeters = 500;
-
-    /// <summary>
-    /// “一个很大的数”。比任何路线的总分钟数都大，
-    /// 用来让换乘次数（或站数）优先于时间参与比较。
-    /// </summary>
-    private const long Big = 1_000_000;
-
     /// <summary>表示“还没有找到到达这个节点的路”。</summary>
     private const long Infinity = long.MaxValue;
-
-    /// <summary>
-    /// 计算走一条边的代价。三种策略只在这里不同。
-    /// </summary>
-    /// <param name="edge">要走的边。</param>
-    /// <param name="strategy">选路策略。</param>
-    /// <returns>代价，越小越好。</returns>
-    public static long GetCost(Edge edge, Strategy strategy)
-    {
-        switch (strategy)
-        {
-            case Strategy.FewestTransfers:
-                // 每上一次车加一个 Big，所以先比上车次数（也就是换乘次数），次数相同再比分钟数。
-                return edge.Kind == EdgeKind.Board ? Big + edge.Minutes : edge.Minutes;
-
-            case Strategy.FewestStops:
-                // 每坐一站加一个 Big，所以先比站数，站数相同再比分钟数。上车边也坐了一站。
-                return edge.Kind == EdgeKind.Ride || edge.Kind == EdgeKind.Board ? Big + edge.Minutes : edge.Minutes;
-
-            default:
-                // 最短时间：代价就是分钟数。
-                return edge.Minutes;
-        }
-    }
 
     /// <summary>
     /// 找从一个站到另一个站代价最小的路径。
@@ -47,15 +14,13 @@ public static class PathFinder
     /// <param name="graph">公交图。</param>
     /// <param name="fromStopId">起点站编号。</param>
     /// <param name="toStopId">终点站编号。</param>
-    /// <param name="strategy">选路策略。</param>
-    /// <param name="maxWalkMeters">换乘时最多走多少米。</param>
+    /// <param name="options">查询条件：策略和步行上限。</param>
     /// <returns>依次经过的节点编号；到不了时返回 null。</returns>
-    public static List<int>? FindPath(
-        TransitGraph graph, int fromStopId, int toStopId, Strategy strategy, int maxWalkMeters = DefaultMaxWalkMeters)
+    public static List<int>? FindPath(TransitGraph graph, int fromStopId, int toStopId, RouteOptions options)
     {
-        List<WalkLink> starts = graph.StartLinks(Endpoint.AtStop(fromStopId), maxWalkMeters);
-        List<WalkLink> ends = graph.EndLinks(Endpoint.AtStop(toStopId), maxWalkMeters);
-        return FindPath(graph, starts, ends, strategy, maxWalkMeters);
+        List<WalkLink> starts = graph.StartLinks(Endpoint.AtStop(fromStopId), options.MaxWalkMeters);
+        List<WalkLink> ends = graph.EndLinks(Endpoint.AtStop(toStopId), options.MaxWalkMeters);
+        return FindPath(graph, starts, ends, options);
     }
 
     /// <summary>
@@ -69,11 +34,9 @@ public static class PathFinder
     /// <param name="graph">公交图。</param>
     /// <param name="starts">起点节点，以及走到那里的时间。</param>
     /// <param name="ends">终点节点，以及从那里走到终点的时间。</param>
-    /// <param name="strategy">选路策略。</param>
-    /// <param name="maxWalkMeters">步行边最多走多少米，超过的当作没有这条边。</param>
+    /// <param name="options">查询条件：每条边能不能走、代价多少，都问它。</param>
     /// <returns>依次经过的节点编号（不含虚拟终点）；到不了时返回 null。</returns>
-    public static List<int>? FindPath(
-        TransitGraph graph, List<WalkLink> starts, List<WalkLink> ends, Strategy strategy, int maxWalkMeters)
+    public static List<int>? FindPath(TransitGraph graph, List<WalkLink> starts, List<WalkLink> ends, RouteOptions options)
     {
         int nodeCount = graph.NodeCount;
 
@@ -147,15 +110,11 @@ public static class PathFinder
             List<Edge> edges = graph.GetEdges(node);
             for (int i = 0; i < edges.Count; i++)
             {
-                Edge edge = edges[i];
-
-                // 走得比上限还远的步行边，当作没有。
-                if (edge.Kind == EdgeKind.Walk && edge.Meters > maxWalkMeters)
+                // 代价由查询条件决定；不能走的边（比如步行太远）跳过。
+                if (options.TryGetCost(edges[i], out long cost))
                 {
-                    continue;
+                    Relax(dist, prev, queue, node, edges[i].To, dist[node] + cost);
                 }
-
-                Relax(dist, prev, queue, node, edge.To, dist[node] + GetCost(edge, strategy));
             }
 
             // node 是终点节点：还可以从这里走到终点，也就是走向虚拟终点。
