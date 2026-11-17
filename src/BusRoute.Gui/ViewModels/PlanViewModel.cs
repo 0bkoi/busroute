@@ -49,7 +49,7 @@ public class PlanViewModel
         }
 
         SegmentViewModel last = Segments[Segments.Count - 1];
-        ArriveText = last.AlightName + " 下车";
+        Arrive = last.Alight;
         ArriveBrush = last.Brush;
     }
 
@@ -72,7 +72,7 @@ public class PlanViewModel
     public List<SegmentViewModel> Segments { get; }
 
     /// <summary>时间线最后一行：在哪下车。</summary>
-    public string ArriveText { get; }
+    public StopLink Arrive { get; }
 
     /// <summary>时间线最后一个圆点的颜色，和最后一段相同。</summary>
     public IBrush ArriveBrush { get; }

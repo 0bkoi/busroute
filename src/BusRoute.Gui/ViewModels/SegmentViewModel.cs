@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Avalonia.Media;
 
 using BusRoute.Core;
+using BusRoute.Core.Model;
 using BusRoute.Core.Routing;
 
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -33,15 +34,20 @@ public partial class SegmentViewModel : ViewModelBase
 
         // 时间线上的圆点：上车的站是实心的，换乘的站是白色空心的。
         NodeFill = isFirst ? Brush : Brushes.White;
-        BoardText = names[0] + (isFirst ? " 上车" : " 换乘");
-        LineName = segment.Line.Name.Split('(', '（')[0];
+        Line = segment.Line;
+        Board = new StopLink(segment.StopIds[0], names[0], isFirst ? "上车" : "换乘");
+        LineName = LineViewModel.ShortName(segment.Line);
         LineDirection = "开往 " + service.GetStopName(segment.Line.StopIds[segment.Line.StopIds.Length - 1])
             + " · 首班 " + segment.Line.FirstBus + " 末班 " + segment.Line.LastBus;
         RideText = (segment.StopIds.Count - 1) + " 站 · " + segment.Minutes + " 分钟";
-        AlightName = names[names.Count - 1];
+        Alight = new StopLink(segment.StopIds[names.Count - 1], names[names.Count - 1], "下车");
 
         // 中间站：去掉上车站和下车站。
-        MiddleStops = names.GetRange(1, names.Count - 2);
+        MiddleStops = new List<StopLink>();
+        for (int i = 1; i < names.Count - 1; i++)
+        {
+            MiddleStops.Add(new StopLink(segment.StopIds[i], names[i]));
+        }
     }
 
     /// <summary>这一段的颜色。</summary>
@@ -50,8 +56,11 @@ public partial class SegmentViewModel : ViewModelBase
     /// <summary>时间线上圆点的填充色。</summary>
     public IBrush NodeFill { get; }
 
-    /// <summary>在哪上车，或者在哪换乘。</summary>
-    public string BoardText { get; }
+    /// <summary>在哪上车，或者在哪换乘。点站名可以跳到这个站。</summary>
+    public StopLink Board { get; }
+
+    /// <summary>坐的是哪条线路。点线路名可以跳到这条线路。</summary>
+    public Line Line { get; }
 
     /// <summary>线路编号，例如“D1路”。</summary>
     public string LineName { get; }
@@ -62,11 +71,11 @@ public partial class SegmentViewModel : ViewModelBase
     /// <summary>坐几站、多少分钟。</summary>
     public string RideText { get; }
 
-    /// <summary>下车站的站名。</summary>
-    public string AlightName { get; }
+    /// <summary>在哪下车。</summary>
+    public StopLink Alight { get; }
 
     /// <summary>上车站和下车站之间的中间站。</summary>
-    public List<string> MiddleStops { get; }
+    public List<StopLink> MiddleStops { get; }
 
     /// <summary>有没有中间站。只坐一站时没有，就不显示展开按钮。</summary>
     public bool HasMiddleStops
@@ -76,5 +85,18 @@ public partial class SegmentViewModel : ViewModelBase
 
     /// <summary>中间站是否展开显示。默认折叠，点一下“几站 · 几分钟”那一行展开。</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MiddleHeight))]
     public partial bool IsExpanded { get; set; }
+
+    /// <summary>
+    /// 中间站列表的高度上限：折叠时是 0，展开时是“行数 × 每行高度”。
+    /// 界面给这个高度加了过渡动画，所以列表是滑开、滑上的，不是突然出现。
+    /// </summary>
+    public double MiddleHeight
+    {
+        get { return IsExpanded ? MiddleStops.Count * MiddleRowHeight : 0; }
+    }
+
+    /// <summary>中间站列表每一行的高度，界面上每一行也按这个高度画。</summary>
+    public const double MiddleRowHeight = 22;
 }
