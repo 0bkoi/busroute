@@ -17,9 +17,6 @@ namespace BusRoute.Cli;
 /// </summary>
 internal static class Program
 {
-    /// <summary>数据库文件名，和程序放在同一个目录。</summary>
-    private const string DatabaseFileName = "busroute.db";
-
     /// <summary>
     /// 程序入口。
     /// </summary>
@@ -37,13 +34,8 @@ internal static class Program
             Console.InputEncoding = Encoding.Unicode;
         }
 
-        // 数据库默认放在程序旁边；设置了环境变量 BUSROUTE_DB 时改用它指定的文件（测试时用）。
-        string databasePath = Environment.GetEnvironmentVariable("BUSROUTE_DB")
-            ?? Path.Combine(AppContext.BaseDirectory, DatabaseFileName);
-        using TransitDatabase database = new TransitDatabase(databasePath);
-
-        // 第一次运行时写入预设的线路和默认账号。
-        SampleData.SeedIfEmpty(database);
+        // 和图形界面版共用同一个数据库，位置和第一次运行时的准备工作见 AppData。
+        using TransitDatabase database = AppData.OpenDatabase();
 
         TransitService service = new TransitService(database, new StoredTravelTime());
 
