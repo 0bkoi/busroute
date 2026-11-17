@@ -22,14 +22,14 @@ public class TransitGraph
     /// <summary>建图时，相距多少米以内（按步行距离算）的两个站之间建步行边。查询时的步行上限不能超过它。</summary>
     public const int MaxWalkEdgeMeters = 1000;
 
-    /// <summary>步行速度：每分钟走多少米（约每小时 4.8 公里）。</summary>
-    public const int WalkMetersPerMinute = 80;
-
     /// <summary>
     /// 把站点按位置分进网格时，每个格子的边长（度）。0.01 度约 1 公里，比最远的步行直线距离（约 770 米）大，
     /// 所以找附近的站只要看自己的格子和周围 8 个格子。
     /// </summary>
     private const double GridSize = 0.01;
+
+    /// <summary>时间来源。建图时问它每条边的分钟数；从起点走到车站、从车站走到终点的分钟数也问它。</summary>
+    private readonly ITravelTimeSource _timeSource;
 
     /// <summary>所有线路。线路节点里记录的“线路下标”就是这个数组的下标。</summary>
     private readonly Line[] _lines;
@@ -78,6 +78,7 @@ public class TransitGraph
     public TransitGraph(Line[] lines, ITravelTimeSource timeSource, Stop[]? stops = null)
     {
         _lines = lines;
+        _timeSource = timeSource;
 
         // 第一步：给线路节点编号。把所有线路的站点依次排开，
         // 线路 0 占 0..n0-1，线路 1 紧接着往后排，以此类推。
@@ -235,7 +236,7 @@ public class TransitGraph
                 if (other != s)
                 {
                     int meters = nearby[i].Meters;
-                    _edges[ArriveNodeOf(s)].Add(new Edge(DepartNodeOf(other), WalkMinutes(meters), EdgeKind.Walk, meters));
+                    _edges[ArriveNodeOf(s)].Add(new Edge(DepartNodeOf(other), timeSource.GetWalkMinutes(meters), EdgeKind.Walk, meters));
                 }
             }
         }
@@ -343,7 +344,7 @@ public class TransitGraph
             List<(int Station, int Meters)> nearby = FindNearbyStations(location, maxWalkMeters);
             for (int i = 0; i < nearby.Count; i++)
             {
-                links.Add(new WalkLink(DepartNodeOf(nearby[i].Station), nearby[i].Meters, WalkMinutes(nearby[i].Meters)));
+                links.Add(new WalkLink(DepartNodeOf(nearby[i].Station), nearby[i].Meters, _timeSource.GetWalkMinutes(nearby[i].Meters)));
             }
         }
         else if (ArriveNode(from.StopId) >= 0)
@@ -369,7 +370,7 @@ public class TransitGraph
             List<(int Station, int Meters)> nearby = FindNearbyStations(location, maxWalkMeters);
             for (int i = 0; i < nearby.Count; i++)
             {
-                links.Add(new WalkLink(ArriveNodeOf(nearby[i].Station), nearby[i].Meters, WalkMinutes(nearby[i].Meters)));
+                links.Add(new WalkLink(ArriveNodeOf(nearby[i].Station), nearby[i].Meters, _timeSource.GetWalkMinutes(nearby[i].Meters)));
             }
         }
         else if (DepartNode(to.StopId) >= 0)
@@ -378,16 +379,6 @@ public class TransitGraph
         }
 
         return links;
-    }
-
-    /// <summary>
-    /// 步行的米数换算成分钟数：按每分钟 <see cref="WalkMetersPerMinute"/> 米，不足一分钟按一分钟算。
-    /// </summary>
-    /// <param name="meters">米数。</param>
-    /// <returns>分钟数，至少为 1。</returns>
-    public static int WalkMinutes(int meters)
-    {
-        return Math.Max(1, (meters + WalkMetersPerMinute - 1) / WalkMetersPerMinute);
     }
 
     /// <summary>

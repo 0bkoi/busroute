@@ -3,41 +3,74 @@ using BusRoute.Core.Model;
 namespace BusRoute.Core.Routing;
 
 /// <summary>
-/// 默认的时间来源：乘车时间用线路里录入的站间预估时间，
-/// 换乘等车时间不管在哪个站、换哪条线路，都用同一个固定值。
+/// 默认的时间来源：乘车时间用线路里录入的站间时间（按设置的车速换算），
+/// 等车时间不管在哪个站、换哪条线路都用同一个值，步行按设置的速度算。
 /// </summary>
 public class StoredTravelTime : ITravelTimeSource
 {
     /// <summary>默认的换乘等车分钟数。</summary>
     public const int DefaultWaitMinutes = 5;
 
-    /// <summary>每次换乘固定等待的分钟数。</summary>
-    private readonly int _waitMinutes;
+    /// <summary>车速、等车时间和步行速度。</summary>
+    private readonly TravelSpeeds _speeds;
 
     /// <summary>
-    /// 创建默认的时间来源。
+    /// 用默认的速度和等车时间创建。
     /// </summary>
-    /// <param name="waitMinutes">每次换乘等待的分钟数，必须大于 0。</param>
-    /// <exception cref="ArgumentException">分钟数不是正数时抛出。</exception>
-    public StoredTravelTime(int waitMinutes = DefaultWaitMinutes)
+    public StoredTravelTime()
+        : this(new TravelSpeeds())
     {
-        if (waitMinutes <= 0)
+    }
+
+    /// <summary>
+    /// 创建时间来源，只指定等车时间，其他用默认值。
+    /// </summary>
+    /// <param name="waitMinutes">每次上车等待的分钟数，必须大于 0。</param>
+    /// <exception cref="ArgumentException">分钟数不是正数时抛出。</exception>
+    public StoredTravelTime(int waitMinutes)
+        : this(new TravelSpeeds { BusWaitMinutes = waitMinutes })
+    {
+    }
+
+    /// <summary>
+    /// 按给定的速度和等车时间创建时间来源。
+    /// </summary>
+    /// <param name="speeds">车速、等车时间和步行速度。</param>
+    /// <exception cref="ArgumentException">有不是正数的值时抛出。</exception>
+    public StoredTravelTime(TravelSpeeds speeds)
+    {
+        if (speeds.BusWaitMinutes <= 0)
         {
-            throw new ArgumentException("换乘等车时间必须大于 0。", nameof(waitMinutes));
+            throw new ArgumentException("换乘等车时间必须大于 0。", nameof(speeds));
         }
 
-        _waitMinutes = waitMinutes;
+        if (speeds.BusKmh <= 0 || speeds.WalkMetersPerMinute <= 0)
+        {
+            throw new ArgumentException("车速和步行速度必须大于 0。", nameof(speeds));
+        }
+
+        _speeds = speeds;
     }
 
     /// <inheritdoc />
+    /// <remarks>录入的时间按标准车速估算，设置的车速快一倍，时间就减半；不足一分钟按一分钟算。</remarks>
     public int GetRideMinutes(Line line, int position)
     {
-        return line.MinutesToNext[position];
+        double minutes = line.MinutesToNext[position] * TravelSpeeds.StandardBusKmh / _speeds.BusKmh;
+        return Math.Max(1, (int)Math.Round(minutes));
     }
 
     /// <inheritdoc />
     public int GetWaitMinutes(int stopId, Line toLine)
     {
-        return _waitMinutes;
+        return _speeds.BusWaitMinutes;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>不足一分钟按一分钟算。</remarks>
+    public int GetWalkMinutes(int meters)
+    {
+        int speed = _speeds.WalkMetersPerMinute;
+        return Math.Max(1, (meters + speed - 1) / speed);
     }
 }

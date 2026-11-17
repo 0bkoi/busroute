@@ -13,8 +13,8 @@ public class TransitService
     /// <summary>数据库，数据的唯一来源。</summary>
     private readonly TransitDatabase _database;
 
-    /// <summary>时间来源：乘车时间和换乘等车时间都从它取。</summary>
-    private readonly ITravelTimeSource _timeSource;
+    /// <summary>时间来源：乘车、等车、步行的时间都从它取。可以换（见 <see cref="ChangeTimeSource"/>）。</summary>
+    private ITravelTimeSource _timeSource;
 
     /// <summary>内存中的所有站点。</summary>
     private Stop[] _stops = new Stop[0];
@@ -73,6 +73,16 @@ public class TransitService
             _stopById[_stops[i].Id] = _stops[i];
         }
 
+        _graph = new TransitGraph(_lines, _timeSource, _stops);
+    }
+
+    /// <summary>
+    /// 换一个时间来源（比如用户在设置里改了车速、步行速度），并重新建图。数据不用重新读。
+    /// </summary>
+    /// <param name="timeSource">新的时间来源。</param>
+    public void ChangeTimeSource(ITravelTimeSource timeSource)
+    {
+        _timeSource = timeSource;
         _graph = new TransitGraph(_lines, _timeSource, _stops);
     }
 

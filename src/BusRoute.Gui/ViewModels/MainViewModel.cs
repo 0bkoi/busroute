@@ -8,6 +8,8 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Avalonia.Threading;
+
 using AvaloniaKit.Settings;
 
 using BusRoute.Core;
@@ -47,13 +49,25 @@ public partial class MainViewModel : ViewModelBase
         Settings = JsonSettings.LoadAndTrack<DisplaySettings>(settingsFile);
         Query = JsonSettings.LoadAndTrack<QuerySettings>(Path.Combine(Path.GetDirectoryName(settingsFile)!, "query.json"));
 
-        // 改了步行上限，已经有结果的话马上按新的上限重新查。
+        // 上次保存的速度和默认值不一样时，按保存的速度重新建图。
+        _appliedSpeeds = Query.ToSpeeds();
+        if (_appliedSpeeds != new TravelSpeeds())
+        {
+            _service.ChangeTimeSource(new StoredTravelTime(_appliedSpeeds));
+        }
+
+        // 规划设置变了：拖滑块时会连续变很多次，停下来 0.3 秒再处理（重新建图约 0.1 秒，不必每一下都做）。
+        _queryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _queryTimer.Tick += (sender, e) =>
+        {
+            _queryTimer.Stop();
+            ApplyQuerySettings();
+        };
         Query.PropertyChanged += (sender, e) =>
         {
-            if (Plans.Count > 0 || Message.Length > 0)
-            {
-                SearchIfReady();
-            }
+            OnPropertyChanged(nameof(QuerySummary));
+            _queryTimer.Stop();
+            _queryTimer.Start();
         };
         LineSuggester = SuggestLines;
         StatusText = "共 " + service.Lines.Length + " 条线路，" + service.Stops.Length + " 个站点";
@@ -148,13 +162,74 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     public partial bool IsSettingsOpen { get; set; }
 
-    /// <summary>查询选项（步行上限），“路线”页输入卡下面那一行改它。</summary>
+    /// <summary>右上角的规划设置面板是否展开。和显示设置面板同时只开一个。</summary>
+    [ObservableProperty]
+    public partial bool IsQuerySettingsOpen { get; set; }
+
+    /// <summary>规划设置（步行、车速、等车），右上角的“规划设置”面板改它。</summary>
     public QuerySettings Query { get; }
 
-    /// <summary>步行上限可以选的几个值，给下拉框用。</summary>
-    public int[] WalkChoices
+    /// <summary>“路线”页输入卡下面那一行：当前的规划设置摘要，点一下打开规划设置面板。</summary>
+    public string QuerySummary
     {
-        get { return QuerySettings.WalkChoices; }
+        get { return "每段步行不超过 " + Query.MaxWalkMeters + " 米 · 规划设置"; }
+    }
+
+    /// <summary>最近一次建图用的速度。规划设置里的速度和它不同时才重新建图。</summary>
+    private TravelSpeeds _appliedSpeeds;
+
+    /// <summary>规划设置停止变化 0.3 秒后才处理，见构造函数。</summary>
+    private readonly DispatcherTimer _queryTimer;
+
+    /// <summary>
+    /// 规划设置变了以后执行：速度变了先重新建图；已经查过的话按新设置重新查。
+    /// </summary>
+    private void ApplyQuerySettings()
+    {
+        TravelSpeeds speeds = Query.ToSpeeds();
+        if (speeds != _appliedSpeeds)
+        {
+            _appliedSpeeds = speeds;
+            _service.ChangeTimeSource(new StoredTravelTime(speeds));
+        }
+
+        if (Plans.Count > 0 || Message.Length > 0)
+        {
+            SearchIfReady();
+        }
+    }
+
+    /// <summary>
+    /// 显示设置面板打开时，关掉规划设置面板。
+    /// </summary>
+    /// <param name="value">新的值。</param>
+    partial void OnIsSettingsOpenChanged(bool value)
+    {
+        if (value)
+        {
+            IsQuerySettingsOpen = false;
+        }
+    }
+
+    /// <summary>
+    /// 规划设置面板打开时，关掉显示设置面板。
+    /// </summary>
+    /// <param name="value">新的值。</param>
+    partial void OnIsQuerySettingsOpenChanged(bool value)
+    {
+        if (value)
+        {
+            IsSettingsOpen = false;
+        }
+    }
+
+    /// <summary>
+    /// 点“路线”页里的规划设置摘要时执行：打开规划设置面板。
+    /// </summary>
+    [RelayCommand]
+    private void OpenQuerySettings()
+    {
+        IsQuerySettingsOpen = true;
     }
 
     /// <summary>显示设置，右上角的面板改它，地图读它。</summary>
@@ -163,15 +238,6 @@ public partial class MainViewModel : ViewModelBase
     /// <summary>站点页里鼠标正指着的那条线路，地图上突出它；没有指着时为 null。</summary>
     [ObservableProperty]
     public partial Line? HoveredLine { get; set; }
-
-    /// <summary>
-    /// 设置面板上点“恢复默认”时执行。
-    /// </summary>
-    [RelayCommand]
-    private void ResetSettings()
-    {
-        Settings.Reset();
-    }
 
     /// <summary>查出来的待选方案。</summary>
     public ObservableCollection<PlanViewModel> Plans { get; }
@@ -454,7 +520,7 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
 
-        List<PlanOption> options = _service.PlanAll(from.Endpoint, to.Endpoint, new RouteOptions { MaxWalkMeters = Query.MaxWalkMeters });
+        List<PlanOption> options = _service.PlanAll(from.Endpoint, to.Endpoint, Query.ToRouteOptions());
         if (options.Count == 0 && (NoStopNearby(from, "起点") || NoStopNearby(to, "终点")))
         {
             return;
@@ -464,7 +530,7 @@ public partial class MainViewModel : ViewModelBase
         {
             // 题目要求：无法匹配到公交路线时给出提示。
             Message = Query.MaxWalkMeters < TransitGraph.MaxWalkEdgeMeters
-                ? "找不到可以到达的公交路线。可以试试把下面的步行距离调大。"
+                ? "找不到可以到达的公交路线。可以在规划设置里把步行距离调大。"
                 : "找不到可以到达的公交路线。";
             return;
         }
@@ -521,7 +587,7 @@ public partial class MainViewModel : ViewModelBase
         }
 
         Message = what + "附近 " + Query.MaxWalkMeters + " 米内没有车站，最近的是" + nearest.Name
-            + "（步行约 " + Math.Round(walk / 10) * 10 + " 米）。可以把下面的步行距离调大。";
+            + "（步行约 " + Math.Round(walk / 10) * 10 + " 米）。可以在规划设置里把步行距离调大。";
         return true;
     }
 

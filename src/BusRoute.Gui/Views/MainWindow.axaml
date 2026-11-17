@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:BusRoute.Gui.ViewModels"
         xmlns:views="using:BusRoute.Gui.Views"
+        xmlns:kit="using:AvaloniaKit.Settings"
         x:Class="BusRoute.Gui.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/avalonia-logo.ico"
@@ -171,6 +172,18 @@
             <Setter Property="MinHeight" Value="34" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+        <Style Selector="TextBlock.value">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#9AA5BD" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextAlignment" Value="Right" />
+            <Setter Property="MinWidth" Value="64" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+        </Style>
+        <Style Selector="kit|SettingsPanel Button.link">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#9AA5BD" />
+        </Style>
         <Style Selector="TextBlock.setting">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="#C5CEE0" />
@@ -198,115 +211,37 @@
                        HorizontalAlignment="Right" />
         </StackPanel>
 
-        <!-- ============ 右上角：显示设置 ============ -->
-        <!-- 平时只有“显示设置”一行，点一下展开。这些设置只影响画面，不影响查询结果。 -->
+        <!-- ============ 右上角：规划设置、显示设置 ============ -->
+        <!-- 平时只有标题一行，点一下展开对应的设置（同时只开一个）。
+             规划设置会改变查询结果；显示设置只影响画面。
+             设置项不是在这里一个个写的：SettingsPanel（AvaloniaKit）按设置类属性上的 [Setting] 标注自动生成。 -->
         <Border x:Name="SettingsPanel" Classes="glass" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16">
             <Panel>
                 <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
                 <StackPanel Margin="12,8">
-                    <ToggleButton Classes="flat" HorizontalAlignment="Right" IsChecked="{Binding IsSettingsOpen}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <TextBlock Text="显示设置" FontSize="13" />
-                            <TextBlock Classes="arrow" Text="▸" FontSize="12" Foreground="#9AA5BD" />
-                        </StackPanel>
-                    </ToggleButton>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+                        <ToggleButton Classes="flat" IsChecked="{Binding IsQuerySettingsOpen}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="规划设置" FontSize="13" />
+                                <TextBlock Classes="arrow" Text="▸" FontSize="12" Foreground="#9AA5BD" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <ToggleButton Classes="flat" IsChecked="{Binding IsSettingsOpen}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="显示设置" FontSize="13" />
+                                <TextBlock Classes="arrow" Text="▸" FontSize="12" Foreground="#9AA5BD" />
+                            </StackPanel>
+                        </ToggleButton>
+                    </StackPanel>
 
-                    <!-- 内容多，窗口矮时可以滚动。每一组前面有一个小标题。 -->
+                    <!-- 内容多，窗口矮时可以滚动。 -->
+                    <ScrollViewer Classes="page" MaxHeight="{Binding $parent[Window].Bounds.Height, Converter={x:Static views:Converters.MinusPanelMargin}}"
+                                  IsVisible="{Binding IsQuerySettingsOpen}">
+                        <kit:SettingsPanel Width="300" Margin="4,4,8,4" Source="{Binding Query}" />
+                    </ScrollViewer>
                     <ScrollViewer Classes="page" MaxHeight="{Binding $parent[Window].Bounds.Height, Converter={x:Static views:Converters.MinusPanelMargin}}"
                                   IsVisible="{Binding IsSettingsOpen}">
-                        <StackPanel Width="270" Spacing="2" Margin="4,4,8,4">
-                            <TextBlock Classes="group" Text="底图" />
-                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto">
-                                <TextBlock Grid.Row="0" Classes="setting" Text="显示底图" />
-                                <ToggleSwitch Grid.Row="0" Grid.Column="1" IsChecked="{Binding Settings.ShowTiles}" />
-                                <TextBlock Grid.Row="1" Classes="setting" Text="亮度" />
-                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.2" Maximum="1"
-                                        Value="{Binding Settings.TileBrightness}" IsEnabled="{Binding Settings.ShowTiles}" />
-                            </Grid>
-
-                            <TextBlock Classes="group" Text="全部线路" />
-                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto">
-                                <TextBlock Grid.Row="0" Classes="setting" Text="明显程度" />
-                                <Slider Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="1"
-                                        Value="{Binding Settings.NetworkOpacity}"
-                                        ToolTip.Tip="拉到最左就不画" />
-                                <TextBlock Grid.Row="1" Classes="setting" Text="粗细" />
-                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.5" Maximum="3"
-                                        Value="{Binding Settings.NetworkWidth}" />
-                            </Grid>
-
-                            <TextBlock Classes="group" Text="站点" />
-                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
-                                <TextBlock Grid.Row="0" Classes="setting" Text="显示圆点" />
-                                <ToggleSwitch Grid.Row="0" Grid.Column="1" IsChecked="{Binding Settings.ShowStops}" />
-                                <TextBlock Grid.Row="1" Classes="setting" Text="从第几级显示" />
-                                <Slider Grid.Row="1" Grid.Column="1" Minimum="11" Maximum="17" TickFrequency="0.5"
-                                        IsSnapToTickEnabled="True"
-                                        Value="{Binding Settings.StopsMinZoom}" IsEnabled="{Binding Settings.ShowStops}"
-                                        ToolTip.Tip="缩放级别：数字越小，越早（看得越远时）就显示" />
-                                <TextBlock Grid.Row="2" Classes="setting" Text="圆点大小" />
-                                <Slider Grid.Row="2" Grid.Column="1" Minimum="1" Maximum="6"
-                                        Value="{Binding Settings.StopDotSize}" IsEnabled="{Binding Settings.ShowStops}" />
-                                <TextBlock Grid.Row="3" Classes="setting" Text="显示站名" />
-                                <ToggleSwitch Grid.Row="3" Grid.Column="1" IsChecked="{Binding Settings.ShowStopNames}"
-                                              IsEnabled="{Binding Settings.ShowStops}" />
-                                <TextBlock Grid.Row="4" Classes="setting" Text="站名从第几级" />
-                                <Slider Grid.Row="4" Grid.Column="1" Minimum="12" Maximum="18" TickFrequency="0.5"
-                                        IsSnapToTickEnabled="True"
-                                        Value="{Binding Settings.NamesMinZoom}" IsEnabled="{Binding Settings.ShowStopNames}" />
-                                <TextBlock Grid.Row="5" Classes="setting" Text="站名字号" />
-                                <Slider Grid.Row="5" Grid.Column="1" Minimum="9" Maximum="16" TickFrequency="1"
-                                        IsSnapToTickEnabled="True"
-                                        Value="{Binding Settings.LabelSize}" />
-                            </Grid>
-
-                            <TextBlock Classes="group" Text="路线" />
-                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto,Auto,Auto">
-                                <TextBlock Grid.Row="0" Classes="setting" Text="线的粗细" />
-                                <Slider Grid.Row="0" Grid.Column="1" Minimum="2" Maximum="9"
-                                        Value="{Binding Settings.RouteWidth}" />
-                                <TextBlock Grid.Row="1" Classes="setting" Text="途经站圆点" />
-                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="4"
-                                        Value="{Binding Settings.RouteStopSize}"
-                                        ToolTip.Tip="路线上途经站的小圆点，拉到最左就不画" />
-                                <TextBlock Grid.Row="2" Classes="setting" Text="换乘站圆点" />
-                                <Slider Grid.Row="2" Grid.Column="1" Minimum="3" Maximum="10"
-                                        Value="{Binding Settings.KeyStopSize}"
-                                        ToolTip.Tip="上车、换乘、下车站的大圆点" />
-                                <TextBlock Grid.Row="3" Classes="setting" Text="换乘站字号" />
-                                <Slider Grid.Row="3" Grid.Column="1" Minimum="10" Maximum="18" TickFrequency="1"
-                                        IsSnapToTickEnabled="True"
-                                        Value="{Binding Settings.KeyLabelSize}" />
-                            </Grid>
-
-                            <TextBlock Classes="group" Text="面板" />
-                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto,Auto">
-                                <TextBlock Grid.Row="0" Classes="setting" Text="底色深浅" />
-                                <Slider Grid.Row="0" Grid.Column="1" Minimum="0.1" Maximum="1"
-                                        Value="{Binding Settings.PanelOpacity}"
-                                        ToolTip.Tip="越往左越透，越往右字越清楚" />
-                                <TextBlock Grid.Row="1" Classes="setting" Text="模糊程度" />
-                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="40"
-                                        Value="{Binding Settings.GlassBlur}" />
-                                <TextBlock Grid.Row="2" Classes="setting" Text="颜色浓度" />
-                                <Slider Grid.Row="2" Grid.Column="1" Minimum="0.5" Maximum="2.5"
-                                        Value="{Binding Settings.GlassSaturation}"
-                                        ToolTip.Tip="透过毛玻璃看到的颜色有多浓" />
-                            </Grid>
-
-                            <TextBlock Classes="group" Text="动画" />
-                            <Grid Classes="settings" ColumnDefinitions="100,*" RowDefinitions="Auto,Auto">
-                                <TextBlock Grid.Row="0" Classes="setting" Text="播放动画" />
-                                <ToggleSwitch Grid.Row="0" Grid.Column="1" IsChecked="{Binding Settings.Animate}"
-                                              ToolTip.Tip="视野飞过去、路线从起点画到终点" />
-                                <TextBlock Grid.Row="1" Classes="setting" Text="速度" />
-                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.5" Maximum="2.5"
-                                        Value="{Binding Settings.AnimationSpeed}" IsEnabled="{Binding Settings.Animate}" />
-                            </Grid>
-
-                            <Button Classes="link" Content="恢复默认" FontSize="12" Foreground="#9AA5BD" Margin="0,8,0,0"
-                                    HorizontalAlignment="Right" Command="{Binding ResetSettingsCommand}" />
-                        </StackPanel>
+                        <kit:SettingsPanel Width="300" Margin="4,4,8,4" Source="{Binding Settings}" />
                     </ScrollViewer>
                 </StackPanel>
             </Panel>
@@ -369,14 +304,10 @@
                                 </Grid>
                             </Border>
 
-                            <!-- 查询选项：步行上限。改了马上按新的上限重新查。 -->
-                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="4,8,0,0">
-                                <TextBlock Text="每段步行不超过" Foreground="#9AA5BD" FontSize="12" VerticalAlignment="Center" />
-                                <ComboBox ItemsSource="{Binding WalkChoices}" SelectedItem="{Binding Query.MaxWalkMeters}"
-                                          FontSize="12" MinHeight="26" Padding="8,2"
-                                          ToolTip.Tip="换乘时、以及起点终点和车站之间，每一段最多走多远。0 表示只在同一个站换乘。" />
-                                <TextBlock Text="米" Foreground="#9AA5BD" FontSize="12" VerticalAlignment="Center" />
-                            </StackPanel>
+                            <!-- 当前的规划设置摘要，点一下打开右上角的规划设置面板。 -->
+                            <Button DockPanel.Dock="Top" Classes="link" Margin="4,8,0,0" FontSize="12" Foreground="#9AA5BD"
+                                    Content="{Binding QuerySummary}" Command="{Binding OpenQuerySettingsCommand}"
+                                    ToolTip.Tip="步行距离、步行速度、车速和等车时间" />
 
                             <!-- 提示信息：没有内容时不占位置 -->
                             <TextBlock DockPanel.Dock="Top" Text="{Binding Message}" Foreground="#FF8A80"

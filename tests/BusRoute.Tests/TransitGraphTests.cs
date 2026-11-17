@@ -136,7 +136,7 @@ public class TransitGraphTests
             () => new Line(1, "坏线路", "06:00", "22:00", new int[] { 1, 2 }, new int[] { 0 }));
     }
 
-    /// <summary>测试用的时间来源：乘车一律 10 分钟，等车一律 1 分钟，不看线路里存的值。</summary>
+    /// <summary>测试用的时间来源：乘车一律 10 分钟，等车一律 1 分钟，步行一律 2 分钟，不看线路里存的值。</summary>
     private sealed class ConstantTime : ITravelTimeSource
     {
         public int GetRideMinutes(Line line, int position)
@@ -148,6 +148,32 @@ public class TransitGraphTests
         {
             return 1;
         }
+
+        public int GetWalkMinutes(int meters)
+        {
+            return 2;
+        }
+    }
+
+    [Fact]
+    public void SpeedsChangeEdgeMinutes()
+    {
+        // 车速快一倍，乘车时间减半；等车时间直接用设置的值。
+        Line line1 = new Line(1, "1路", "06:00", "22:00", new int[] { 1, 2, 3 }, new int[] { 4, 6 });
+        TravelSpeeds speeds = new TravelSpeeds { BusKmh = TravelSpeeds.StandardBusKmh * 2, BusWaitMinutes = 3 };
+        TransitGraph graph = new TransitGraph(new Line[] { line1 }, new StoredTravelTime(speeds));
+
+        Assert.Equal(2, graph.GetEdges(0)[0].Minutes);
+        Assert.Contains(graph.GetEdges(graph.DepartNode(1)), e => e.Kind == EdgeKind.Board && e.Minutes == 3 + 2);
+    }
+
+    [Fact]
+    public void WalkMinutesFollowWalkSpeed()
+    {
+        StoredTravelTime slow = new StoredTravelTime(new TravelSpeeds { WalkMetersPerMinute = 50 });
+
+        Assert.Equal(8, slow.GetWalkMinutes(400));
+        Assert.Equal(1, slow.GetWalkMinutes(10));
     }
 
     [Fact]
