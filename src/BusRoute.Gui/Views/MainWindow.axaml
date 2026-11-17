@@ -534,7 +534,7 @@
                                        IsVisible="{Binding LineEditor, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <StackPanel DockPanel.Dock="Top" Spacing="8">
                                     <TextBlock Text="{Binding LineEditor.Title}" FontSize="20" FontWeight="SemiBold" />
-                                    <TextBox Watermark="线路名，例如 D1路(中保村--南京站)" Text="{Binding LineEditor.Name}" />
+                                    <TextBox PlaceholderText="线路名，例如 D1路(中保村--南京站)" Text="{Binding LineEditor.Name}" />
                                     <Grid ColumnDefinitions="Auto,*,12,Auto,*">
                                         <TextBlock Classes="setting" Text="首班" Margin="0,0,8,0" />
                                         <TextBox Grid.Column="1" Text="{Binding LineEditor.FirstBus}" />
@@ -658,7 +658,7 @@
                             <StackPanel DockPanel.Dock="Top" Margin="4,14,4,0" Spacing="10"
                                         IsVisible="{Binding StopEditor, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <TextBlock Text="{Binding StopEditor.Title}" FontSize="20" FontWeight="SemiBold" />
-                                <TextBox Watermark="站名" Text="{Binding StopEditor.Name}" />
+                                <TextBox PlaceholderText="站名" Text="{Binding StopEditor.Name}" />
                                 <TextBlock Classes="hint" Text="{Binding StopEditor.LocationText}" />
                                 <ToggleButton Content="在地图上选位置" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                               IsChecked="{Binding StopEditor.IsPickingLocation}" />
@@ -773,8 +773,8 @@
                     <StackPanel.KeyBindings>
                         <KeyBinding Gesture="Enter" Command="{Binding Account.LoginCommand}" />
                     </StackPanel.KeyBindings>
-                    <TextBox Watermark="用户名" Text="{Binding Account.LoginName}" />
-                    <TextBox Watermark="密码" PasswordChar="●" Text="{Binding Account.LoginPassword}" />
+                    <TextBox PlaceholderText="用户名" Text="{Binding Account.LoginName}" />
+                    <TextBox PlaceholderText="密码" PasswordChar="●" Text="{Binding Account.LoginPassword}" />
                     <TextBlock Classes="warning" Text="{Binding Account.LoginMessage}"
                                IsVisible="{Binding Account.LoginMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     <Grid ColumnDefinitions="*,8,*">
@@ -797,8 +797,8 @@
                 <DockPanel Width="340" Margin="16,2,16,16">
                     <StackPanel DockPanel.Dock="Bottom" Spacing="8">
                         <TextBlock Classes="group" Text="新增用户" />
-                        <TextBox Watermark="用户名" Text="{Binding Account.NewUserName}" />
-                        <TextBox Watermark="密码" PasswordChar="●" Text="{Binding Account.NewUserPassword}" />
+                        <TextBox PlaceholderText="用户名" Text="{Binding Account.NewUserName}" />
+                        <TextBox PlaceholderText="密码" PasswordChar="●" Text="{Binding Account.NewUserPassword}" />
                         <Grid ColumnDefinitions="*,Auto">
                             <CheckBox Content="设为管理员" IsChecked="{Binding Account.NewUserIsAdmin}" />
                             <Button Grid.Column="1" Classes="accent" Content="添加" Command="{Binding Account.AddUserCommand}" />

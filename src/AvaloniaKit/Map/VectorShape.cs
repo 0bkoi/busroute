@@ -36,6 +36,10 @@ public sealed class VectorShape
     private VectorShape(SKPath path, VectorShapeKind kind, Color color, double size)
     {
         Path = path;
+
+        // Skia 的路径第一次被问到范围时才去算并记下来；几个后台线程同时读同一条路径时会同时去写这个记录。
+        // 在创建的线程里先算好，以后只读不写。
+        _ = path.Bounds;
         Kind = kind;
         Color = color;
         Size = size;

@@ -38,9 +38,6 @@ public sealed class VectorLayer
     /// <summary>当前用的缓存图；还没画好时为 null。</summary>
     private Snapshot? _current;
 
-    /// <summary>上一张缓存图。换新图时不马上释放它，因为渲染线程可能还在用。</summary>
-    private Snapshot? _previous;
-
     /// <summary>后台是否正在画。同时只画一张。</summary>
     private bool _rendering;
 
@@ -139,9 +136,9 @@ public sealed class VectorLayer
                     _rendering = false;
                     if (image != null)
                     {
-                        // 再上一张图已经过了一整轮，渲染线程不会再用它了，可以释放。
-                        _previous?.Image.Dispose();
-                        _previous = _current;
+                        // 旧图不在这里释放：渲染线程可能落后几帧，还在画引用它的绘制命令，
+                        // 提前释放会让它读到已经还给系统的内存（macOS 上表现为堆损坏崩溃）。
+                        // 没有人再引用旧图时，由垃圾回收释放，见 Snapshot 的析构函数。
                         _current = new Snapshot(image, version, area, scale, offset, renderScaling);
                     }
 
@@ -221,6 +218,30 @@ public sealed class VectorLayer
     /// <param name="RenderScaling">画它时屏幕的缩放倍数。</param>
     private sealed record Snapshot(SKImage Image, int Version, Rect Area, double Scale, Point Offset, double RenderScaling)
     {
+        /// <summary>这张图占的内存（字节），告诉垃圾回收器，让它知道该早点回收。</summary>
+        private readonly long _bytes = AddPressure(Image);
+
+        /// <summary>
+        /// 没有人再引用这张图（图层换了新图，渲染线程也不再画它）时，释放图的内存。
+        /// </summary>
+        ~Snapshot()
+        {
+            Image.Dispose();
+            GC.RemoveMemoryPressure(_bytes);
+        }
+
+        /// <summary>
+        /// 把图占的内存告诉垃圾回收器。图的像素在 Skia 那边，回收器自己看不到，不告诉它的话旧图会堆积很久才释放。
+        /// </summary>
+        /// <param name="image">图。</param>
+        /// <returns>图占的字节数。</returns>
+        private static long AddPressure(SKImage image)
+        {
+            long bytes = (long)image.Width * image.Height * 4;
+            GC.AddMemoryPressure(bytes);
+            return bytes;
+        }
+
         /// <summary>
         /// 判断这张图能不能原样用于当前的视野：内容没变、比例没变、而且盖得住整个画面。
         /// </summary>
