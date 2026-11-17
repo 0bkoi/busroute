@@ -92,98 +92,50 @@ public class TransitService
     }
 
     /// <summary>
-    /// 按关键字模糊查找站点。匹配得越好排得越靠前，分四档：
-    /// 站名和关键字完全相同；站名以关键字开头；站名里连续包含关键字；
-    /// 关键字的每个字都按顺序出现在站名里（中间可以隔着别的字，例如“南邮”匹配“南京邮电大学”）。
+    /// 按关键字模糊查找站点，匹配得越好排得越靠前。匹配和排序的规则见 <see cref="NameSearch"/>。
     /// </summary>
-    /// <param name="keyword">关键字。</param>
+    /// <param name="keyword">关键字，例如“南邮”。</param>
     /// <returns>匹配的站点列表，按匹配程度从好到差排列。</returns>
     public List<Stop> FindStops(string keyword)
     {
-        // 四档各用一个列表，最后按顺序接起来。
-        List<Stop> exact = new List<Stop>();
-        List<Stop> prefix = new List<Stop>();
-        List<Stop> contains = new List<Stop>();
-        List<Stop> scattered = new List<Stop>();
-
+        // 把站名单独取出来交给 NameSearch，它返回匹配的下标，再按下标取回站点。
+        string[] names = new string[_stops.Length];
         for (int i = 0; i < _stops.Length; i++)
         {
-            string name = _stops[i].Name;
-            if (name.Equals(keyword, StringComparison.OrdinalIgnoreCase))
-            {
-                exact.Add(_stops[i]);
-            }
-            else if (name.StartsWith(keyword, StringComparison.OrdinalIgnoreCase))
-            {
-                prefix.Add(_stops[i]);
-            }
-            else if (name.Contains(keyword, StringComparison.OrdinalIgnoreCase))
-            {
-                contains.Add(_stops[i]);
-            }
-            else if (IsSubsequence(keyword, name))
-            {
-                scattered.Add(_stops[i]);
-            }
+            names[i] = _stops[i].Name;
         }
 
+        int[] found = NameSearch.Search(keyword, names);
         List<Stop> result = new List<Stop>();
-        result.AddRange(exact);
-        result.AddRange(prefix);
-        result.AddRange(contains);
-        result.AddRange(scattered);
+        for (int i = 0; i < found.Length; i++)
+        {
+            result.Add(_stops[found[i]]);
+        }
+
         return result;
     }
 
     /// <summary>
-    /// 判断关键字的每个字符是否都按顺序出现在文字里（不要求相邻）。
+    /// 按关键字模糊查找线路，规则和查找站点完全相同。车次查询用它。
     /// </summary>
-    /// <param name="keyword">关键字。</param>
-    /// <param name="text">被查找的文字。</param>
-    /// <returns>是则返回 true；关键字为空时返回 false。</returns>
-    public static bool IsSubsequence(string keyword, string text)
-    {
-        if (keyword.Length == 0)
-        {
-            return false;
-        }
-
-        // matched 是关键字里已经对上的字符数。从左到右扫一遍文字，对上一个就前进一个。
-        int matched = 0;
-        for (int i = 0; i < text.Length && matched < keyword.Length; i++)
-        {
-            if (char.ToUpperInvariant(text[i]) == char.ToUpperInvariant(keyword[matched]))
-            {
-                matched++;
-            }
-        }
-
-        return matched == keyword.Length;
-    }
-
-    /// <summary>
-    /// 按关键字查找线路：线路名里包含关键字的都算，以关键字开头的排在前面。车次查询用它。
-    /// </summary>
-    /// <param name="keyword">关键字，例如“D1”。</param>
-    /// <returns>匹配的线路列表。</returns>
+    /// <param name="keyword">关键字，例如“D1”；为空时返回全部线路。</param>
+    /// <returns>匹配的线路列表，按匹配程度从好到差排列。</returns>
     public List<Line> FindLines(string keyword)
     {
-        List<Line> prefix = new List<Line>();
-        List<Line> contains = new List<Line>();
+        string[] names = new string[_lines.Length];
         for (int i = 0; i < _lines.Length; i++)
         {
-            if (_lines[i].Name.StartsWith(keyword, StringComparison.OrdinalIgnoreCase))
-            {
-                prefix.Add(_lines[i]);
-            }
-            else if (_lines[i].Name.Contains(keyword, StringComparison.OrdinalIgnoreCase))
-            {
-                contains.Add(_lines[i]);
-            }
+            names[i] = _lines[i].Name;
         }
 
-        prefix.AddRange(contains);
-        return prefix;
+        int[] found = NameSearch.Search(keyword, names);
+        List<Line> result = new List<Line>();
+        for (int i = 0; i < found.Length; i++)
+        {
+            result.Add(_lines[found[i]]);
+        }
+
+        return result;
     }
 
     /// <summary>

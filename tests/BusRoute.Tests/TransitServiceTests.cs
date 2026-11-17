@@ -128,15 +128,10 @@ public sealed class TransitServiceTests : IDisposable
         // “仙校”两个字不相邻，只能靠隔字匹配找到“南邮仙林校区”。
         Assert.Equal("南邮仙林校区", _service.FindStops("仙校")[0].Name);
 
-        // 完全相同的排在开头匹配的前面。
+        // 完全相同的排在开头匹配的前面（同一档里名字短的在前）。
         _db.AddStop("仙林", 0, 0);
         _service.Reload();
         Assert.Equal("仙林", _service.FindStops("仙林")[0].Name);
         Assert.Equal("仙林中心", _service.FindStops("仙林")[1].Name);
-
-        // 顺序反了不算匹配。
-        Assert.False(TransitService.IsSubsequence("站南", "南京站"));
-        Assert.False(TransitService.IsSubsequence("", "南京站"));
-        Assert.True(TransitService.IsSubsequence("d1", "D1上行"));
     }
 }
