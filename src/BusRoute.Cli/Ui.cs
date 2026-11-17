@@ -10,7 +10,7 @@ namespace BusRoute.Cli;
 /// </summary>
 internal static class Ui
 {
-    /// <summary>选择站点时最多列出多少个候选。</summary>
+    /// <summary>选择站点或线路时最多列出多少个候选。</summary>
     private const int MaxChoices = 40;
 
     /// <summary>
@@ -219,28 +219,8 @@ internal static class Ui
             return null;
         }
 
-        // 只有一个匹配才直接用它。有多个时一律让用户选：
-        // 完全同名的排在第一个，直接回车就是它，同时也能看到名字相近的其他站。
-        if (matches.Count == 1)
-        {
-            ShowPicked(label, matches[0]);
-            return matches[0];
-        }
-
-        // 匹配太多时只列出最相关的一部分，提示用户多输入几个字。
-        string title = "找到 " + matches.Count + " 个站点，请选择" + label;
-        if (matches.Count > MaxChoices)
-        {
-            title += "（只列出前 " + MaxChoices + " 个，没有想要的请多输入几个字）";
-            matches = matches.GetRange(0, MaxChoices);
-        }
-
-        SelectionPrompt<Stop> prompt = new SelectionPrompt<Stop>();
-        prompt.Title = title;
-        prompt.PageSize = 15;
-        prompt.Converter = StopToText;
-        prompt.AddChoices(matches);
-        Stop picked = AnsiConsole.Prompt(prompt);
+        // 完全同名的站排在第一个，直接回车就是它，同时也能看到名字相近的其他站。
+        Stop picked = PickFromMatches(matches, "个站点", StopToText);
         ShowPicked(label, picked);
         return picked;
     }
@@ -271,22 +251,38 @@ internal static class Ui
             return null;
         }
 
+        return PickFromMatches(matches, "条线路", LineToText);
+    }
+
+    /// <summary>
+    /// “先搜后选”的后一半，站点和线路共用：从搜到的候选里选出一个。
+    /// 只有一个候选时直接用它；有多个时列出来让用户用上下键选；
+    /// 太多时只列出最前面的一部分（候选已按匹配程度排好序），提示用户多输入几个字。
+    /// </summary>
+    /// <typeparam name="T">候选的类型，站点或线路。</typeparam>
+    /// <param name="matches">搜到的候选，至少有一个，按匹配程度从好到差排列。</param>
+    /// <param name="unit">量词加名称，用在提示里，例如“个站点”“条线路”。</param>
+    /// <param name="toText">把一个候选变成列表里显示的一行文字的函数。</param>
+    /// <returns>选中的那一个。</returns>
+    private static T PickFromMatches<T>(List<T> matches, string unit, Func<T, string> toText)
+        where T : notnull
+    {
         if (matches.Count == 1)
         {
             return matches[0];
         }
 
-        string title = "找到 " + matches.Count + " 条线路，请选择";
+        string title = "找到 " + matches.Count + " " + unit + "，请选择";
         if (matches.Count > MaxChoices)
         {
-            title += "（只列出前 " + MaxChoices + " 条，没有想要的请多输入几个字）";
+            title += "（只列出前 " + MaxChoices + " 个，没有想要的请多输入几个字）";
             matches = matches.GetRange(0, MaxChoices);
         }
 
-        SelectionPrompt<Line> prompt = new SelectionPrompt<Line>();
+        SelectionPrompt<T> prompt = new SelectionPrompt<T>();
         prompt.Title = title;
         prompt.PageSize = 15;
-        prompt.Converter = LineToText;
+        prompt.Converter = toText;
         prompt.AddChoices(matches);
         return AnsiConsole.Prompt(prompt);
     }

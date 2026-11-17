@@ -26,7 +26,7 @@ internal static class AdminMenu
             Ui.StatusPanel(service);
             string choice = Ui.Menu(
                 "请选择功能",
-                new string[] { "路线查询", "车次查询", "站点查询", "查看全部线路", "线路管理", "站点管理", "用户管理", "数据管理", "退出登录" });
+                new string[] { "路线查询", "车次查询", "站点查询", "线路管理", "站点管理", "用户管理", "数据管理", "退出登录" });
 
             if (choice == "退出登录")
             {
@@ -197,7 +197,7 @@ internal static class AdminMenu
         while (true)
         {
             Ui.Title("线路管理");
-            string choice = Ui.Menu("请选择操作", new string[] { "新增线路", "修改线路", "删除线路", "查看全部线路", "返回" });
+            string choice = Ui.Menu("请选择操作", new string[] { "新增线路", "修改线路", "删除线路", "查看线路", "返回" });
             if (choice == "返回")
             {
                 return;
@@ -220,7 +220,12 @@ internal static class AdminMenu
                 }
                 else
                 {
-                    QueryMenu.ShowLineSummary(service);
+                    // 查：线路很多，先按关键字搜，再选一条看它的全部站点。
+                    Line? line = Ui.PickLineByKeyword(service);
+                    if (line != null)
+                    {
+                        QueryMenu.ShowLineDetail(service, line);
+                    }
                 }
             }
             catch (InvalidOperationException ex)
@@ -428,7 +433,7 @@ internal static class AdminMenu
         while (true)
         {
             Ui.Title("站点管理");
-            string choice = Ui.Menu("请选择操作", new string[] { "新增站点", "修改站点", "删除站点", "查看全部站点", "返回" });
+            string choice = Ui.Menu("请选择操作", new string[] { "新增站点", "修改站点", "删除站点", "查看站点", "返回" });
             if (choice == "返回")
             {
                 return;
@@ -459,7 +464,14 @@ internal static class AdminMenu
                 }
                 else
                 {
-                    ShowStops(service);
+                    // 查：站点很多，先按关键字搜，再选一个看它的编号、位置和经过它的线路。
+                    Stop? stop = Ui.PickStop(service, "要查看的站点");
+                    if (stop != null)
+                    {
+                        AnsiConsole.MarkupLine(
+                            "  编号 " + stop.Id + "，纬度 " + stop.Latitude.ToString("F5") + "，经度 " + stop.Longitude.ToString("F5"));
+                        QueryMenu.ShowStopDetail(service, stop);
+                    }
                 }
             }
             catch (InvalidOperationException ex)
@@ -498,45 +510,6 @@ internal static class AdminMenu
 
         service.Database.UpdateStop(new Stop(stop.Id, name, latitude, longitude));
         Ui.Success("站点已修改。");
-    }
-
-    /// <summary>
-    /// 查：用表格列出全部站点，以及经过每个站的线路数。
-    /// </summary>
-    /// <param name="service">公交服务。</param>
-    private static void ShowStops(TransitService service)
-    {
-        Table table = new Table();
-        table.Border = TableBorder.Rounded;
-        table.AddColumn("编号");
-        table.AddColumn("站名");
-        table.AddColumn("纬度");
-        table.AddColumn("经度");
-        table.AddColumn("经过的线路数");
-
-        for (int i = 0; i < service.Stops.Length; i++)
-        {
-            Stop stop = service.Stops[i];
-
-            // 数一数有多少条线路经过这个站。
-            int lineCount = 0;
-            for (int l = 0; l < service.Lines.Length; l++)
-            {
-                if (Array.IndexOf(service.Lines[l].StopIds, stop.Id) >= 0)
-                {
-                    lineCount++;
-                }
-            }
-
-            table.AddRow(
-                stop.Id.ToString(),
-                Markup.Escape(stop.Name),
-                stop.Latitude.ToString("F3"),
-                stop.Longitude.ToString("F3"),
-                lineCount.ToString());
-        }
-
-        AnsiConsole.Write(table);
     }
 
     // ---------------------------------------------------------------- 用户

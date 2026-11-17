@@ -7,7 +7,7 @@ using Spectre.Console;
 namespace BusRoute.Cli;
 
 /// <summary>
-/// 查询功能：路线查询、车次查询、查看全部线路。普通用户和管理员都能用。
+/// 查询功能：路线查询、车次查询、站点查询。普通用户和管理员都能用。
 /// </summary>
 internal static class QueryMenu
 {
@@ -33,7 +33,7 @@ internal static class QueryMenu
         {
             Ui.Title("普通用户：" + user.Name);
             Ui.StatusPanel(service);
-            string choice = Ui.Menu("请选择功能", new string[] { "路线查询", "车次查询", "站点查询", "查看全部线路", "退出登录" });
+            string choice = Ui.Menu("请选择功能", new string[] { "路线查询", "车次查询", "站点查询", "退出登录" });
 
             if (choice == "退出登录")
             {
@@ -76,10 +76,6 @@ internal static class QueryMenu
             {
                 ShowStopDetail(service, stop);
             }
-        }
-        else if (choice == "查看全部线路")
-        {
-            ShowLineSummary(service);
         }
 
         Ui.Pause();
@@ -301,37 +297,6 @@ internal static class QueryMenu
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine("经过 [bold]" + Markup.Escape(stop.Name) + "[/] 的线路共 [bold cyan]" + count + "[/] 条：");
         AnsiConsole.Write(table);
-    }
-
-    /// <summary>
-    /// 用一张简表列出全部线路（不列站点，线路很多时也看得过来）。
-    /// </summary>
-    /// <param name="service">公交服务。</param>
-    public static void ShowLineSummary(TransitService service)
-    {
-        Table table = new Table();
-        table.Border = TableBorder.Rounded;
-        table.AddColumn("线路");
-        table.AddColumn("起点站");
-        table.AddColumn("终点站");
-        table.AddColumn("首班");
-        table.AddColumn("末班");
-        table.AddColumn(new TableColumn("站数").RightAligned());
-
-        for (int l = 0; l < service.Lines.Length; l++)
-        {
-            Line line = service.Lines[l];
-            table.AddRow(
-                "[bold cyan]" + Markup.Escape(line.Name) + "[/]",
-                Markup.Escape(service.GetStopName(line.StopIds[0])),
-                Markup.Escape(service.GetStopName(line.StopIds[line.StopIds.Length - 1])),
-                line.FirstBus,
-                line.LastBus,
-                line.StopIds.Length.ToString());
-        }
-
-        AnsiConsole.Write(table);
-        AnsiConsole.MarkupLine("共 [bold cyan]" + service.Lines.Length + "[/] 条线路。想看某条线路的站点，请用“车次查询”。");
     }
 
     /// <summary>
