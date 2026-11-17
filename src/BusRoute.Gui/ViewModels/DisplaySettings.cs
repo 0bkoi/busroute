@@ -145,6 +145,13 @@ public partial class DisplaySettings : ViewModelBase
     [Setting("面板", "颜色浓度", Min = 0.5, Max = 2.5, Format = "0.0", Tip = "透过毛玻璃看到的颜色有多浓")]
     public partial double GlassSaturation { get; set; } = 1.6;
 
+    // ---------------- 性能
+
+    /// <summary>是否显示帧率和耗时：左上角是框架自带的帧率和耗时曲线，地图左下角是地图各部分的准备耗时。</summary>
+    [ObservableProperty]
+    [Setting("性能", "显示帧率和耗时", Tip = "左上角：每秒帧数、每帧渲染和布局的耗时曲线（框架自带）。地图下方：地图每一部分在界面线程上花了多少毫秒")]
+    public partial bool ShowDiagnostics { get; set; }
+
     // ---------------- 动画
 
     /// <summary>是否播放动画（视野飞过去、路线从起点画到终点）。关掉后一步到位。</summary>

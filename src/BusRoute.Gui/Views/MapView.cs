@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 
@@ -8,6 +9,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Rendering;
 
 using AvaloniaKit.Effects;
 using AvaloniaKit.Map;
@@ -174,6 +176,12 @@ public class MapView : Control
 
     /// <summary>“画线”动画开始的时刻（秒）。初始值是很久以前，表示动画早就结束了。</summary>
     private double _revealStart = -1000;
+
+    /// <summary>地图各部分的名字，和 <see cref="_timings"/> 一一对应。</summary>
+    private static readonly string[] TimingNames = { "底图", "线网", "站点", "搜索", "路线" };
+
+    /// <summary>地图各部分每帧在界面线程上花的毫秒数（取最近若干帧的平滑值），显示帧率和耗时时用。</summary>
+    private readonly double[] _timings = new double[TimingNames.Length];
 
     /// <summary>“搜索过程”动画开始的时刻（秒）。它放完了才开始画线。</summary>
     private double _searchStart = -1000;
@@ -419,7 +427,67 @@ public class MapView : Control
     /// <param name="e">哪个值变了。</param>
     private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e)
     {
+        ApplyDiagnostics();
         InvalidateVisual();
+    }
+
+    /// <summary>
+    /// 控件放进窗口时：按设置打开或关闭框架自带的帧率显示（要有窗口才能设置）。
+    /// </summary>
+    /// <param name="e">事件参数。</param>
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        ApplyDiagnostics();
+    }
+
+    /// <summary>
+    /// 按“显示帧率和耗时”打开或关闭框架自带的诊断显示：每秒帧数，以及每帧渲染、布局的耗时曲线。
+    /// </summary>
+    private void ApplyDiagnostics()
+    {
+        TopLevel? window = TopLevel.GetTopLevel(this);
+        if (window != null)
+        {
+            window.RendererDiagnostics.DebugOverlays = Settings.ShowDiagnostics
+                ? RendererDebugOverlays.Fps | RendererDebugOverlays.RenderTimeGraph | RendererDebugOverlays.LayoutTimeGraph
+                : RendererDebugOverlays.None;
+        }
+    }
+
+    /// <summary>
+    /// 记下地图某一部分这一帧花的时间：从 start 到现在，平滑后存进 <see cref="_timings"/>，然后把 start 挪到现在。
+    /// </summary>
+    /// <param name="part">第几部分，见 <see cref="TimingNames"/>。</param>
+    /// <param name="start">这一部分开始的时刻（<see cref="Stopwatch.GetTimestamp"/>），记完后改成现在。</param>
+    private void Measure(int part, ref long start)
+    {
+        long now = Stopwatch.GetTimestamp();
+        double milliseconds = Stopwatch.GetElapsedTime(start, now).TotalMilliseconds;
+        _timings[part] = (_timings[part] * 0.9) + (milliseconds * 0.1);
+        start = now;
+    }
+
+    /// <summary>
+    /// 在地图左下角（查询面板右边）写出各部分的耗时。
+    /// 这里量的是界面线程准备画面的时间；真正把像素画出来是在渲染线程，看左上角框架自带的曲线。
+    /// </summary>
+    /// <param name="context">画图工具。</param>
+    private void DrawTimings(DrawingContext context)
+    {
+        double total = 0;
+        List<string> parts = new List<string>();
+        for (int i = 0; i < _timings.Length; i++)
+        {
+            total += _timings[i];
+            parts.Add(TimingNames[i] + " " + _timings[i].ToString("0.0", CultureInfo.InvariantCulture));
+        }
+
+        string text = "地图准备 " + total.ToString("0.0", CultureInfo.InvariantCulture) + " ms：" + string.Join(" · ", parts);
+        FormattedText formatted = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, LabelTypeface, 12, Brushes.White);
+        Point origin = new Point(PanelArea.Right + 12, Bounds.Height - formatted.Height - 10);
+        context.FillRectangle(LabelBackBrush, new Rect(origin, new Size(formatted.Width, formatted.Height)).Inflate(4));
+        context.DrawText(formatted, origin);
     }
 
     /// <summary>
@@ -1151,6 +1219,7 @@ public class MapView : Control
         }
 
         // 背景。画了背景，整个控件范围才能收到鼠标事件；底图还没取到的地方也露出它。
+        long start = Stopwatch.GetTimestamp();
         Rect all = new Rect(Bounds.Size);
         context.FillRectangle(BackgroundBrush, all);
 
@@ -1177,10 +1246,13 @@ public class MapView : Control
         _network.Width = Settings.NetworkWidth;
         _network.AccentWidth = Settings.MetroWidth;
         _network.AccentOpacity = !Settings.ShowMetro ? 0 : _shapes.Count == 0 ? 0.95 : 0.35;
+        Measure(0, ref start);
         double renderScaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         _network.Draw(context, Bounds.Size, _camera.Scale, _camera.Offset, 1, renderScaling);
 
+        Measure(1, ref start);
         DrawStops(context);
+        Measure(2, ref start);
 
         double reveal = RevealProgress();
         if (Plan != null && Settings.ShowSearch)
@@ -1190,6 +1262,7 @@ public class MapView : Control
             DrawSearch(context, Plan.SearchOrder, SearchProgress(), fade);
         }
 
+        Measure(3, ref start);
         if (Plan != null)
         {
             DrawPlan(context, Plan.Itinerary, reveal);
@@ -1201,6 +1274,12 @@ public class MapView : Control
         else if (FocusStop != null)
         {
             DrawFocusStop(context, FocusStop.Stop, reveal);
+        }
+
+        Measure(4, ref start);
+        if (Settings.ShowDiagnostics)
+        {
+            DrawTimings(context);
         }
 
         // 最后把两块面板后面的画面模糊掉，做出毛玻璃的效果。
