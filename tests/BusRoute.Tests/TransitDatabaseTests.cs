@@ -177,4 +177,30 @@ public sealed class TransitDatabaseTests : IDisposable
         Assert.Empty(_db.GetUsers());
         Assert.False(_db.DeleteUser("tom"));
     }
+
+    [Fact]
+    public void LineShapeIsStoredUpdatedAndDeletedWithTheLine()
+    {
+        int a = _db.AddStop("形状站甲", 32.0, 118.7);
+        int b = _db.AddStop("形状站乙", 32.1, 118.8);
+        GeoPoint[] path = { new GeoPoint(32.0, 118.7), new GeoPoint(32.05, 118.72), new GeoPoint(32.1, 118.8) };
+
+        // 增、查：形状原样读回来，顺序不变。
+        int id = _db.AddLine("带形状的线路", "06:00", "22:00", new int[] { a, b }, new int[] { 5 }, path);
+        Line line = _db.FindLineByName("带形状的线路")!;
+        Assert.Equal(3, line.Path.Length);
+        Assert.Equal(32.05, line.Path[1].Latitude);
+        Assert.Equal(118.72, line.Path[1].Longitude);
+        Assert.Equal(3, _db.GetLines().Find(l => l.Id == id)!.Path.Length);
+
+        // 改：换成两个点的形状。
+        GeoPoint[] shorter = { path[0], path[2] };
+        Assert.True(_db.UpdateLine(new Line(id, line.Name, "06:00", "22:00", line.StopIds, line.MinutesToNext, shorter)));
+        Assert.Equal(2, _db.FindLineByName("带形状的线路")!.Path.Length);
+
+        // 删：删掉线路再建一条同名的不带形状的线路，读回来形状是空的，说明旧的形状没有残留。
+        Assert.True(_db.DeleteLine(id));
+        _db.AddLine("带形状的线路", "06:00", "22:00", new int[] { a, b }, new int[] { 5 });
+        Assert.Empty(_db.FindLineByName("带形状的线路")!.Path);
+    }
 }

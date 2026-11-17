@@ -288,6 +288,7 @@ internal static class AdminMenu
         string lastBus = line.LastBus;
         int[] stopIds = line.StopIds;
         int[] minutes = line.MinutesToNext;
+        GeoPoint[] path = line.Path;
 
         if (what == "线路名")
         {
@@ -315,6 +316,9 @@ internal static class AdminMenu
 
             stopIds = newStops;
             minutes = newMinutes;
+
+            // 站点改了，原来沿路的形状就对不上了，清掉；地图上会改为把站点直接连起来。
+            path = new GeoPoint[0];
         }
         else
         {
@@ -329,7 +333,7 @@ internal static class AdminMenu
             return;
         }
 
-        service.Database.UpdateLine(new Line(line.Id, name, firstBus, lastBus, stopIds, minutes));
+        service.Database.UpdateLine(new Line(line.Id, name, firstBus, lastBus, stopIds, minutes, path));
         Ui.Success("线路已修改。");
     }
 

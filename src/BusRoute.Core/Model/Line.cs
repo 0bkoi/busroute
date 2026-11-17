@@ -14,8 +14,16 @@ public class Line
     /// <param name="lastBus">末班车时间，格式为“时:分”。</param>
     /// <param name="stopIds">依次经过的站点编号，至少两站。</param>
     /// <param name="minutesToNext">相邻两站之间的预估分钟数，长度比站点数少一。</param>
+    /// <param name="path">线路沿道路走过的形状，只用来画图；没有时可以不给。</param>
     /// <exception cref="ArgumentException">站点不足两个、时间个数不对或时间不是正数时抛出。</exception>
-    public Line(int id, string name, string firstBus, string lastBus, int[] stopIds, int[] minutesToNext)
+    public Line(
+        int id,
+        string name,
+        string firstBus,
+        string lastBus,
+        int[] stopIds,
+        int[] minutesToNext,
+        GeoPoint[]? path = null)
     {
         // 一条线路至少要有起点和终点两站。
         if (stopIds.Length < 2)
@@ -44,6 +52,7 @@ public class Line
         LastBus = lastBus;
         StopIds = stopIds;
         MinutesToNext = minutesToNext;
+        Path = path ?? new GeoPoint[0];
     }
 
     /// <summary>线路编号，在所有线路中唯一。</summary>
@@ -63,4 +72,10 @@ public class Line
 
     /// <summary>站间预估时间：MinutesToNext[i] 是第 i 站到第 i+1 站的分钟数。</summary>
     public int[] MinutesToNext { get; }
+
+    /// <summary>
+    /// 线路沿道路走过的形状：从起点站到终点站依次经过的一串点。
+    /// 只用来在地图上画线，选路算法不用它。手动录入的线路没有形状，这个数组是空的，画图时改为把站点直接连起来。
+    /// </summary>
+    public GeoPoint[] Path { get; }
 }

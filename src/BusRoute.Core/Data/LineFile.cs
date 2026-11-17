@@ -9,10 +9,12 @@ namespace BusRoute.Core.Data;
 /// <code>
 /// { "lines": [ { "name": "线路名", "firstBus": "06:00", "lastBus": "22:00",
 ///                "stops": [ { "name": "站名", "lat": 纬度, "lon": 经度 }, ... ],
-///                "minutesToNext": [ 相邻两站的分钟数, ... ] } ] }
+///                "minutesToNext": [ 相邻两站的分钟数, ... ],
+///                "path": [ [经度, 纬度], ... ] } ] }
 /// </code>
 /// 其中 minutesToNext 可以换成 metersToNext（相邻两站沿道路的米数），导入时按平均车速换算成分钟；
 /// 两者都没有时按站点的经纬度估算。firstBus 和 lastBus 可以省略，省略时用默认值。
+/// path 是线路沿道路走过的形状，只用来画图，可以省略。
 /// </summary>
 public static class LineFile
 {
@@ -82,6 +84,22 @@ public static class LineFile
             }
 
             writer.WriteEndArray();
+
+            // 形状：有才写。每个点写成 [经度, 纬度]。
+            if (line.Path.Length > 0)
+            {
+                writer.WriteStartArray("path");
+                for (int p = 0; p < line.Path.Length; p++)
+                {
+                    writer.WriteStartArray();
+                    writer.WriteNumberValue(line.Path[p].Longitude);
+                    writer.WriteNumberValue(line.Path[p].Latitude);
+                    writer.WriteEndArray();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteEndObject();
         }
 
@@ -255,7 +273,7 @@ public static class LineFile
 
         try
         {
-            database.AddLine(name, firstBus, lastBus, stopIds, keptMinutes.ToArray());
+            database.AddLine(name, firstBus, lastBus, stopIds, keptMinutes.ToArray(), GetPath(line));
             result.LinesAdded++;
         }
         catch (ArgumentException)
@@ -355,6 +373,35 @@ public static class LineFile
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// 取线路的形状：path 属性里的一串 [经度, 纬度]。
+    /// </summary>
+    /// <param name="line">文件里的一条线路。</param>
+    /// <returns>形状；没有 path 属性，或者其中有格式不对的点时返回空数组（线路照常导入，只是没有形状）。</returns>
+    private static GeoPoint[] GetPath(JsonElement line)
+    {
+        if (!line.TryGetProperty("path", out JsonElement array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return new GeoPoint[0];
+        }
+
+        List<GeoPoint> path = new List<GeoPoint>();
+        foreach (JsonElement point in array.EnumerateArray())
+        {
+            if (point.ValueKind != JsonValueKind.Array
+                || point.GetArrayLength() != 2
+                || point[0].ValueKind != JsonValueKind.Number
+                || point[1].ValueKind != JsonValueKind.Number)
+            {
+                return new GeoPoint[0];
+            }
+
+            path.Add(new GeoPoint(point[1].GetDouble(), point[0].GetDouble()));
+        }
+
+        return path.ToArray();
     }
 
     /// <summary>

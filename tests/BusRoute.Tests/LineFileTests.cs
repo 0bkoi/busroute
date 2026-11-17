@@ -167,4 +167,37 @@ public sealed class LineFileTests : IDisposable
         Assert.Equal(0, second.StopsAdded);
         Assert.Null(_db.FindStopByName("周岗（3）"));
     }
+
+    [Fact]
+    public void PathIsImportedExportedAndOptional()
+    {
+        File.WriteAllText(_jsonPath, """
+            { "lines": [
+              { "name": "有形状", "stops": [ {"name":"甲","lat":32.0,"lon":118.7}, {"name":"乙","lat":32.1,"lon":118.8} ],
+                "minutesToNext": [5], "path": [ [118.7, 32.0], [118.75, 32.04], [118.8, 32.1] ] },
+              { "name": "没形状", "stops": [ {"name":"甲","lat":32.0,"lon":118.7}, {"name":"乙","lat":32.1,"lon":118.8} ],
+                "minutesToNext": [5] },
+              { "name": "形状写坏了", "stops": [ {"name":"甲","lat":32.0,"lon":118.7}, {"name":"乙","lat":32.1,"lon":118.8} ],
+                "minutesToNext": [5], "path": [ [118.7, 32.0], "不是点" ] }
+            ] }
+            """);
+
+        ImportResult result = LineFile.Import(_db, _jsonPath);
+
+        // 形状写坏的线路照常导入，只是没有形状。
+        Assert.Equal(3, result.LinesAdded);
+        Line withPath = _db.FindLineByName("有形状")!;
+        Assert.Equal(3, withPath.Path.Length);
+        Assert.Equal(32.04, withPath.Path[1].Latitude);
+        Assert.Equal(118.75, withPath.Path[1].Longitude);
+        Assert.Empty(_db.FindLineByName("没形状")!.Path);
+        Assert.Empty(_db.FindLineByName("形状写坏了")!.Path);
+
+        // 导出再导入到一个空数据库，形状还在。
+        LineFile.Export(_db, _jsonPath);
+        _db.ClearTransitData();
+        LineFile.Import(_db, _jsonPath);
+        Assert.Equal(3, _db.FindLineByName("有形状")!.Path.Length);
+        Assert.Empty(_db.FindLineByName("没形状")!.Path);
+    }
 }

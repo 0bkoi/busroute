@@ -78,6 +78,7 @@ public sealed class TransitDatabase : IDisposable
     {
         // 先删引用别人的表，再删被引用的表。
         Execute("DELETE FROM line_stops");
+        Execute("DELETE FROM line_shapes");
         Execute("DELETE FROM lines");
         Execute("DELETE FROM stops");
     }
@@ -193,10 +194,17 @@ public sealed class TransitDatabase : IDisposable
     /// <param name="lastBus">末班车时间。</param>
     /// <param name="stopIds">依次经过的站点编号。</param>
     /// <param name="minutesToNext">相邻两站之间的预估分钟数。</param>
+    /// <param name="path">线路沿道路走过的形状，只用来画图；没有时可以不给。</param>
     /// <returns>新线路的编号。</returns>
     /// <exception cref="InvalidOperationException">线路名已存在时抛出。</exception>
     /// <exception cref="ArgumentException">线路数据不合法时抛出。</exception>
-    public int AddLine(string name, string firstBus, string lastBus, int[] stopIds, int[] minutesToNext)
+    public int AddLine(
+        string name,
+        string firstBus,
+        string lastBus,
+        int[] stopIds,
+        int[] minutesToNext,
+        GeoPoint[]? path = null)
     {
         if (FindLineByName(name) != null)
         {
@@ -204,7 +212,7 @@ public sealed class TransitDatabase : IDisposable
         }
 
         // 借用 Line 的构造函数检查数据是否合法，不合法会在这里抛出异常。
-        Line checkedLine = new Line(0, name, firstBus, lastBus, stopIds, minutesToNext);
+        Line checkedLine = new Line(0, name, firstBus, lastBus, stopIds, minutesToNext, path);
 
         // 事务：线路和它的站点序列要么都写进去，要么都不写。
         // 如果已经在批量操作里，就用批量操作的事务，不再另开。
@@ -219,12 +227,13 @@ public sealed class TransitDatabase : IDisposable
         int lineId = GetLastInsertId();
 
         InsertLineStops(lineId, checkedLine.StopIds, checkedLine.MinutesToNext);
+        InsertLineShape(lineId, checkedLine.Path);
         transaction?.Commit();
         return lineId;
     }
 
     /// <summary>
-    /// 查：取出所有线路（包括每条线路的站点序列），按编号排序。
+    /// 查：取出所有线路（包括每条线路的站点序列和形状），按编号排序。
     /// </summary>
     /// <returns>线路列表。</returns>
     public List<Line> GetLines()
@@ -247,7 +256,7 @@ public sealed class TransitDatabase : IDisposable
             }
         }
 
-        // 再逐条读出站点序列，组装成 Line 对象。
+        // 再逐条读出站点序列和形状，组装成 Line 对象。
         List<Line> lines = new List<Line>();
         for (int i = 0; i < ids.Count; i++)
         {
@@ -286,7 +295,7 @@ public sealed class TransitDatabase : IDisposable
     }
 
     /// <summary>
-    /// 改：修改一条线路的名字、首末班时间、站点序列和站间时间。
+    /// 改：修改一条线路的名字、首末班时间、站点序列、站间时间和形状。
     /// </summary>
     /// <param name="line">修改后的线路，按其中的编号找到要改的那一条。</param>
     /// <returns>找到并修改了返回 true；编号不存在返回 false。</returns>
@@ -311,12 +320,19 @@ public sealed class TransitDatabase : IDisposable
         deleteStops.ExecuteNonQuery();
 
         InsertLineStops(line.Id, line.StopIds, line.MinutesToNext);
+
+        // 形状也是同样的改法：旧的全部删掉，按新的重新写入。
+        using SqliteCommand deleteShape = CreateCommand("DELETE FROM line_shapes WHERE line_id = $id");
+        deleteShape.Parameters.AddWithValue("$id", line.Id);
+        deleteShape.ExecuteNonQuery();
+        InsertLineShape(line.Id, line.Path);
+
         transaction?.Commit();
         return true;
     }
 
     /// <summary>
-    /// 删：删除一条线路，它的站点序列会被一起删除。
+    /// 删：删除一条线路，它的站点序列和形状会被一起删除。
     /// </summary>
     /// <param name="lineId">线路编号。</param>
     /// <returns>找到并删除了返回 true；编号不存在返回 false。</returns>
@@ -472,6 +488,16 @@ public sealed class TransitDatabase : IDisposable
             "minutes_to_next INTEGER, " +
             "PRIMARY KEY (line_id, seq))");
 
+        // 线路形状表：线路 line_id 沿道路走过的第 seq 个点的经纬度。只用来画图。
+        // 结构和 line_stops 一样，一个点一行；删除线路时它的形状也一起删除。
+        Execute(
+            "CREATE TABLE IF NOT EXISTS line_shapes (" +
+            "line_id INTEGER NOT NULL REFERENCES lines(id) ON DELETE CASCADE, " +
+            "seq INTEGER NOT NULL, " +
+            "lat REAL NOT NULL, " +
+            "lon REAL NOT NULL, " +
+            "PRIMARY KEY (line_id, seq))");
+
         // 用户表：role 为 0 是普通用户，1 是管理员。
         Execute(
             "CREATE TABLE IF NOT EXISTS users (" +
@@ -513,7 +539,46 @@ public sealed class TransitDatabase : IDisposable
     }
 
     /// <summary>
-    /// 读出一条线路的站点序列，组装成 Line 对象。
+    /// 把一条线路的形状写入 line_shapes 表。没有形状（数组为空）时什么也不写。
+    /// </summary>
+    /// <param name="lineId">线路编号。</param>
+    /// <param name="path">线路沿道路走过的一串点。</param>
+    private void InsertLineShape(int lineId, GeoPoint[] path)
+    {
+        for (int seq = 0; seq < path.Length; seq++)
+        {
+            using SqliteCommand command = CreateCommand(
+                "INSERT INTO line_shapes (line_id, seq, lat, lon) VALUES ($line, $seq, $lat, $lon)");
+            command.Parameters.AddWithValue("$line", lineId);
+            command.Parameters.AddWithValue("$seq", seq);
+            command.Parameters.AddWithValue("$lat", path[seq].Latitude);
+            command.Parameters.AddWithValue("$lon", path[seq].Longitude);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
+    /// 读出一条线路的形状。
+    /// </summary>
+    /// <param name="lineId">线路编号。</param>
+    /// <returns>线路沿道路走过的一串点；没有形状时是空数组。</returns>
+    private GeoPoint[] ReadLineShape(int lineId)
+    {
+        List<GeoPoint> path = new List<GeoPoint>();
+        using SqliteCommand command = CreateCommand(
+            "SELECT lat, lon FROM line_shapes WHERE line_id = $id ORDER BY seq");
+        command.Parameters.AddWithValue("$id", lineId);
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            path.Add(new GeoPoint(reader.GetDouble(0), reader.GetDouble(1)));
+        }
+
+        return path.ToArray();
+    }
+
+    /// <summary>
+    /// 读出一条线路的站点序列和形状，组装成 Line 对象。
     /// </summary>
     /// <param name="id">线路编号。</param>
     /// <param name="name">线路名。</param>
@@ -540,7 +605,7 @@ public sealed class TransitDatabase : IDisposable
             }
         }
 
-        return new Line(id, name, firstBus, lastBus, stopIds.ToArray(), minutes.ToArray());
+        return new Line(id, name, firstBus, lastBus, stopIds.ToArray(), minutes.ToArray(), ReadLineShape(id));
     }
 
     /// <summary>
