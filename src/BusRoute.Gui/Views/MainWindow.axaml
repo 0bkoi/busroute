@@ -206,6 +206,17 @@
             <Setter Property="Background" Value="#26FFFFFF" />
             <Setter Property="Foreground" Value="#FFFFFF" />
         </Style>
+        <!-- 小窗口里的提示文字：普通提示是灰的，出错是橙色的。 -->
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#9AA5BD" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.warning">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#FF8A65" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
         <Style Selector="TextBlock.setting">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="#C5CEE0" />
@@ -224,6 +235,7 @@
                        FocusLine="{Binding MapLine}"
                        FocusStop="{Binding MapStop}"
                        HoveredLine="{Binding HoveredLine}"
+                       DataVersion="{Binding DataVersion}"
                        Settings="{Binding Settings}" />
 
         <!-- 右下角：数据概况，以及底图的来源（使用这份底图的条件是标注来源） -->
@@ -233,12 +245,34 @@
                        HorizontalAlignment="Right" />
         </StackPanel>
 
-        <!-- ============ 右上角：打开规划设置、显示设置的按钮 ============ -->
-        <!-- 点一下打开对应的小窗口（见最下面），再点一下关上。两个可以同时开。 -->
+        <!-- ============ 右上角：账号、规划设置、显示设置 ============ -->
+        <!-- 点一下打开对应的小窗口（见最下面），再点一下关上，可以同时开几个。
+             没登录时是“登录”；登录以后显示名字（管理员加“（管理员）”），点开是账号菜单：
+             管理员有用户管理、数据管理，普通用户只有退出登录。 -->
         <Border x:Name="Toolbar" Classes="glass" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16">
             <Panel>
                 <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
                 <StackPanel Orientation="Horizontal" Margin="12,8" Spacing="10">
+                    <ToggleButton Classes="flat" IsVisible="{Binding Account.IsLoggedOut}"
+                                  IsChecked="{Binding Account.IsLoginOpen}">
+                        <TextBlock Text="登录" FontSize="13" />
+                    </ToggleButton>
+                    <Button Classes="flat" IsVisible="{Binding Account.IsLoggedIn}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding Account.AccountText}" FontSize="13" />
+                            <TextBlock Text="▾" FontSize="12" Foreground="#9AA5BD" />
+                        </StackPanel>
+                        <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <MenuItem Header="用户管理" IsVisible="{Binding Account.IsAdmin}"
+                                          Command="{Binding Account.OpenUsersCommand}" />
+                                <MenuItem Header="数据管理" IsVisible="{Binding Account.IsAdmin}"
+                                          Command="{Binding Account.OpenDataCommand}" />
+                                <Separator IsVisible="{Binding Account.IsAdmin}" />
+                                <MenuItem Header="退出登录" Command="{Binding Account.LogoutCommand}" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
                     <ToggleButton Classes="flat" IsChecked="{Binding IsQuerySettingsOpen}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Text="规划设置" FontSize="13" />
@@ -621,6 +655,96 @@
                 <ScrollViewer Classes="page">
                     <kit:SettingsPanel Width="300" Margin="16,0,16,12" Source="{Binding Settings}" />
                 </ScrollViewer>
+            </floating:FloatingWindow>
+
+            <!-- 登录。回车就是点“登录”。 -->
+            <floating:FloatingWindow Title="登录" Classes="glass"
+                                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
+                                     IsVisible="{Binding Account.IsLoginOpen, Mode=TwoWay}">
+                <floating:FloatingWindow.Underlay>
+                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                </floating:FloatingWindow.Underlay>
+                <StackPanel Width="280" Margin="16,2,16,16" Spacing="10">
+                    <StackPanel.KeyBindings>
+                        <KeyBinding Gesture="Enter" Command="{Binding Account.LoginCommand}" />
+                    </StackPanel.KeyBindings>
+                    <TextBox Watermark="用户名" Text="{Binding Account.LoginName}" />
+                    <TextBox Watermark="密码" PasswordChar="●" Text="{Binding Account.LoginPassword}" />
+                    <TextBlock Classes="warning" Text="{Binding Account.LoginMessage}"
+                               IsVisible="{Binding Account.LoginMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <Grid ColumnDefinitions="*,8,*">
+                        <Button Classes="accent" Content="登录" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                Command="{Binding Account.LoginCommand}" />
+                        <Button Grid.Column="2" Content="注册普通用户" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                Command="{Binding Account.RegisterCommand}" />
+                    </Grid>
+                    <TextBlock Classes="hint" Text="{Binding Account.DefaultAccountsText}" />
+                </StackPanel>
+            </floating:FloatingWindow>
+
+            <!-- 用户管理（管理员）：每行一个用户，开关直接改身份；删除要点两次。自己那一行不能改。 -->
+            <floating:FloatingWindow Title="用户管理" Classes="glass"
+                                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
+                                     IsVisible="{Binding Account.IsUsersOpen, Mode=TwoWay}">
+                <floating:FloatingWindow.Underlay>
+                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                </floating:FloatingWindow.Underlay>
+                <DockPanel Width="340" Margin="16,2,16,16">
+                    <StackPanel DockPanel.Dock="Bottom" Spacing="8">
+                        <TextBlock Classes="group" Text="新增用户" />
+                        <TextBox Watermark="用户名" Text="{Binding Account.NewUserName}" />
+                        <TextBox Watermark="密码" PasswordChar="●" Text="{Binding Account.NewUserPassword}" />
+                        <Grid ColumnDefinitions="*,Auto">
+                            <CheckBox Content="设为管理员" IsChecked="{Binding Account.NewUserIsAdmin}" />
+                            <Button Grid.Column="1" Classes="accent" Content="添加" Command="{Binding Account.AddUserCommand}" />
+                        </Grid>
+                        <TextBlock Classes="hint" Text="{Binding Account.UsersMessage}"
+                                   IsVisible="{Binding Account.UsersMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </StackPanel>
+                    <ScrollViewer Classes="page" MaxHeight="320">
+                        <ItemsControl ItemsSource="{Binding Account.Users}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UserRowViewModel">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" Height="42">
+                                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="13" Foreground="#E6ECF8" />
+                                            <TextBlock Text="{Binding Note}" FontSize="12" Foreground="#7F8BA6" />
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1" OnContent="管理员" OffContent="普通用户"
+                                                      IsChecked="{Binding IsAdmin}" IsEnabled="{Binding CanEdit}" />
+                                        <Button Grid.Column="2" Classes="link" Margin="8,0,0,0" MinWidth="48"
+                                                Content="{Binding DeleteText}" IsVisible="{Binding CanEdit}"
+                                                Command="{Binding DeleteCommand}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </floating:FloatingWindow>
+
+            <!-- 数据管理（管理员）：从文件导入、导出到文件、清空。清空要点两次。 -->
+            <floating:FloatingWindow Title="数据管理" Classes="glass"
+                                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
+                                     IsVisible="{Binding Account.IsDataOpen, Mode=TwoWay}">
+                <floating:FloatingWindow.Underlay>
+                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                </floating:FloatingWindow.Underlay>
+                <StackPanel Width="300" Margin="16,2,16,16" Spacing="8">
+                    <TextBlock Text="{Binding StatusText}" FontSize="13" Foreground="#C5CEE0" />
+                    <TextBlock Classes="group" Text="导入" />
+                    <CheckBox Content="导入前先清空现有的线路和站点" IsChecked="{Binding Account.ClearBeforeImport}" />
+                    <Button Content="选择 JSON 文件导入…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            IsEnabled="{Binding Account.IsIdle}" Click="OnImportClick" />
+                    <TextBlock Classes="group" Text="导出" />
+                    <Button Content="导出到 JSON 文件…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            IsEnabled="{Binding Account.IsIdle}" Click="OnExportClick" />
+                    <TextBlock Classes="group" Text="清空" />
+                    <Button Content="{Binding Account.ClearText}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            IsEnabled="{Binding Account.IsIdle}" Command="{Binding Account.ClearDataCommand}" />
+                    <TextBlock Classes="hint" Text="{Binding Account.DataMessage}"
+                               IsVisible="{Binding Account.DataMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
             </floating:FloatingWindow>
         </floating:FloatingHost>
     </Panel>

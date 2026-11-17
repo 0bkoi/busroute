@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 
 using BusRoute.Core.Model;
@@ -79,6 +81,57 @@ public partial class MainWindow : Window
                 viewModel.ShowStopCommand.Execute(stopId);
             }
         };
+    }
+
+    /// <summary>
+    /// 数据管理里点“选择 JSON 文件导入”：弹出系统的选文件窗口，选好了就导入。
+    /// </summary>
+    /// <param name="sender">按钮。</param>
+    /// <param name="e">事件参数，用不到。</param>
+    private async void OnImportClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel)
+        {
+            return;
+        }
+
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "选择要导入的 JSON 文件",
+            AllowMultiple = false,
+            FileTypeFilter = new[] { new FilePickerFileType("JSON 文件") { Patterns = new[] { "*.json" } } },
+        });
+        string? path = files.Count == 0 ? null : files[0].TryGetLocalPath();
+        if (path != null)
+        {
+            await viewModel.Account.ImportAsync(path);
+        }
+    }
+
+    /// <summary>
+    /// 数据管理里点“导出到 JSON 文件”：弹出系统的保存窗口，选好位置就导出。
+    /// </summary>
+    /// <param name="sender">按钮。</param>
+    /// <param name="e">事件参数，用不到。</param>
+    private async void OnExportClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel)
+        {
+            return;
+        }
+
+        IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "导出到 JSON 文件",
+            SuggestedFileName = "busroute-export.json",
+            DefaultExtension = "json",
+            FileTypeChoices = new[] { new FilePickerFileType("JSON 文件") { Patterns = new[] { "*.json" } } },
+        });
+        string? path = file?.TryGetLocalPath();
+        if (path != null)
+        {
+            viewModel.Account.Export(path);
+        }
     }
 
     /// <summary>

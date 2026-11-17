@@ -70,7 +70,39 @@ public partial class MainViewModel : ViewModelBase
             _queryTimer.Start();
         };
         LineSuggester = SuggestLines;
-        StatusText = "共 " + service.Lines.Length + " 条线路，" + service.Stops.Length + " 个站点";
+        Account = new AccountViewModel(service, OnDataChanged);
+        StatusText = DataSummary();
+    }
+
+    /// <summary>账号和管理：登录、用户管理、数据管理。</summary>
+    public AccountViewModel Account { get; }
+
+    /// <summary>线路和站点数据的版本：导入、清空、编辑以后加 1，地图看到它变了就重新画全部线路。</summary>
+    [ObservableProperty]
+    public partial int DataVersion { get; set; }
+
+    /// <summary>
+    /// 数据概况，例如“共 1822 条线路，9496 个站点”。
+    /// </summary>
+    /// <returns>概况文字。</returns>
+    private string DataSummary()
+    {
+        return "共 " + _service.Lines.Length + " 条线路，" + _service.Stops.Length + " 个站点";
+    }
+
+    /// <summary>
+    /// 线路和站点数据变了（服务已经重新读过数据库）：之前的查询结果可能已经不对了，全部清掉；地图重画全部线路。
+    /// </summary>
+    private void OnDataChanged()
+    {
+        Plans.Clear();
+        SelectedPlan = null;
+        DirectText = "";
+        Message = "";
+        LineDetail = null;
+        StopDetail = null;
+        StatusText = DataSummary();
+        DataVersion++;
     }
 
     /// <summary>公交服务。地图控件用它取线路和站点。</summary>
@@ -80,7 +112,8 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>窗口底部显示的数据概况。</summary>
-    public string StatusText { get; }
+    [ObservableProperty]
+    public partial string StatusText { get; set; } = "";
 
     /// <summary>起点输入框里的文字。</summary>
     [ObservableProperty]

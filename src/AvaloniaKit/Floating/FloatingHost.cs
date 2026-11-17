@@ -91,25 +91,82 @@ public class FloatingHost : Panel
     }
 
     /// <summary>
-    /// 摆位置：拖过的放在拖到的地方，没拖过的按对齐方式和外边距摆；都限制在大窗口里面。
+    /// 摆位置：拖过的放在拖到的地方；没摆过的按对齐方式和外边距摆，如果会压住已经打开的小窗口，就往旁边让开。
+    /// 都限制在大窗口里面。
+    /// <para>
+    /// 没摆过的小窗口第一次摆好以后，就把位置记进 <see cref="FloatingWindow.Position"/>，之后一直待在那里，
+    /// 不会因为别的窗口开开关关而跳来跳去。按层次从低到高摆：先打开的先占位置，后打开的让开。
+    /// </para>
     /// </summary>
     /// <param name="finalSize">自己的大小。</param>
     /// <returns>自己的大小。</returns>
     protected override Size ArrangeOverride(Size finalSize)
     {
-        foreach (Control child in Children)
+        List<Rect> placed = new List<Rect>();
+        foreach (Control child in Children.OrderBy(child => child.ZIndex))
         {
             Size size = child.DesiredSize;
-            Point position = child is FloatingWindow { Position: Point dragged } ? dragged : Aligned(child, size, finalSize);
+            Point position;
+            if (child is FloatingWindow { Position: Point dragged })
+            {
+                position = dragged;
+            }
+            else
+            {
+                position = Aligned(child, size, finalSize);
+                if (child.IsVisible)
+                {
+                    position = AvoidOthers(child, position, size, placed);
+                }
+            }
 
             // 推回大窗口里面：右边、下边先推，再保证左上角不出去（窗口比大窗口还大时，左上角优先）。
             double x = Math.Max(Math.Min(position.X, finalSize.Width - size.Width - EdgeGap), EdgeGap);
             double y = Math.Max(Math.Min(position.Y, finalSize.Height - size.Height - EdgeGap), EdgeGap);
-            child.Arrange(new Rect(new Point(x, y), size));
+            Rect rect = new Rect(new Point(x, y), size);
+            child.Arrange(rect);
+
+            if (child.IsVisible)
+            {
+                placed.Add(rect);
+
+                // 第一次摆好（而且大窗口已经有大小了）：记住位置。推迟到这一轮布局结束后再改，免得布局中途又触发布局。
+                if (child is FloatingWindow { Position: null } window && finalSize.Width > 0 && finalSize.Height > 0)
+                {
+                    Point fixedPosition = rect.Position;
+                    Dispatcher.UIThread.Post(() => window.Position ??= fixedPosition);
+                }
+            }
         }
 
         ReportAreas();
         return finalSize;
+    }
+
+    /// <summary>
+    /// 新打开的小窗口如果会压住已经摆好的小窗口，就沿着水平方向让开：靠右对齐的往左让，否则往右让，直到不再重叠。
+    /// </summary>
+    /// <param name="child">小窗口。</param>
+    /// <param name="position">按对齐方式算出的位置。</param>
+    /// <param name="size">它要的大小（含外边距）。</param>
+    /// <param name="placed">已经摆好的小窗口占的地方。</param>
+    /// <returns>让开以后的位置。</returns>
+    private static Point AvoidOthers(Control child, Point position, Size size, List<Rect> placed)
+    {
+        bool toLeft = child.HorizontalAlignment == HorizontalAlignment.Right;
+        for (int attempt = 0; attempt < placed.Count; attempt++)
+        {
+            Rect rect = new Rect(position, size);
+            Rect? hit = placed.Where(other => other.Intersects(rect)).Cast<Rect?>().FirstOrDefault();
+            if (hit is not Rect other)
+            {
+                break;
+            }
+
+            position = new Point(toLeft ? other.Left - size.Width : other.Right, position.Y);
+        }
+
+        return position;
     }
 
     /// <summary>

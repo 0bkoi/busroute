@@ -71,6 +71,10 @@ public class MapView : Control
     public static readonly StyledProperty<IReadOnlyList<Rect>> GlassAreasProperty =
         AvaloniaProperty.Register<MapView, IReadOnlyList<Rect>>(nameof(GlassAreas), Array.Empty<Rect>());
 
+    /// <summary>线路和站点数据的版本：变了说明数据改过（导入、清空、编辑），要重新画全部线路。</summary>
+    public static readonly StyledProperty<int> DataVersionProperty =
+        AvaloniaProperty.Register<MapView, int>(nameof(DataVersion));
+
     /// <summary>显示设置。由界面绑定传进来，里面的值一变地图就重画。</summary>
     public static readonly StyledProperty<DisplaySettings> SettingsProperty =
         AvaloniaProperty.Register<MapView, DisplaySettings>(nameof(Settings), new DisplaySettings());
@@ -299,6 +303,13 @@ public class MapView : Control
         set { SetValue(PanelAreaProperty, value); }
     }
 
+    /// <summary>线路和站点数据的版本。</summary>
+    public int DataVersion
+    {
+        get { return GetValue(DataVersionProperty); }
+        set { SetValue(DataVersionProperty, value); }
+    }
+
     /// <summary>浮在地图上的其他玻璃面板各占的区域。</summary>
     public IReadOnlyList<Rect> GlassAreas
     {
@@ -416,7 +427,7 @@ public class MapView : Control
     {
         base.OnPropertyChanged(change);
 
-        if (change.Property == ServiceProperty)
+        if (change.Property == ServiceProperty || change.Property == DataVersionProperty)
         {
             BuildNetwork();
             RebuildHighlight();
