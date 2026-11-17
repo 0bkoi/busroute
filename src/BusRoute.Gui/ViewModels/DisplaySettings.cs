@@ -35,6 +35,28 @@ public partial class DisplaySettings : ViewModelBase
     [Setting("全部线路", "粗细", Min = 0.5, Max = 3, Format = "0.0")]
     public partial double NetworkWidth { get; set; } = 1.2;
 
+    // ---------------- 地铁
+
+    /// <summary>是否画地铁线路（官方颜色，画在公交线网上面）。</summary>
+    [ObservableProperty]
+    [Setting("地铁", "显示地铁")]
+    public partial bool ShowMetro { get; set; } = true;
+
+    /// <summary>地铁线路的线宽，单位像素。</summary>
+    [ObservableProperty]
+    [Setting("地铁", "线的粗细", Min = 1, Max = 8, Format = "0.0", EnabledBy = nameof(ShowMetro))]
+    public partial double MetroWidth { get; set; } = 3.5;
+
+    /// <summary>缩放级别达到多少开始显示地铁站。</summary>
+    [ObservableProperty]
+    [Setting("地铁", "车站从第几级", Min = 9, Max = 16, Step = 0.5, Format = "0.0", EnabledBy = nameof(ShowMetro))]
+    public partial double MetroStopsMinZoom { get; set; } = 11.5;
+
+    /// <summary>缩放级别达到多少开始显示地铁站名。</summary>
+    [ObservableProperty]
+    [Setting("地铁", "站名从第几级", Min = 10, Max = 17, Step = 0.5, Format = "0.0", EnabledBy = nameof(ShowMetro))]
+    public partial double MetroNamesMinZoom { get; set; } = 13;
+
     // ---------------- 站点
 
     /// <summary>放大后是否显示站点的圆点。</summary>

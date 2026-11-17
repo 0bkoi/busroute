@@ -383,10 +383,19 @@
                                                                     CommandParameter="{Binding Board.Id}" />
                                                             <TextBlock Text="{Binding Board.Note}" Foreground="#8892AB" FontSize="13" />
                                                         </StackPanel>
-                                                        <Button Classes="link" Content="{Binding LineName}" FontSize="16" FontWeight="SemiBold"
+                                                        <!-- 线路名：公交是普通文字；地铁是官方颜色的色块，白字。 -->
+                                                        <Button Classes="link" FontSize="16" FontWeight="SemiBold"
                                                                 Margin="0,4,0,0"
                                                                 Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).ShowLineCommand}"
-                                                                CommandParameter="{Binding Line}" />
+                                                                CommandParameter="{Binding Line}">
+                                                            <Panel>
+                                                                <TextBlock Text="{Binding LineName}" IsVisible="{Binding !IsMetro}" />
+                                                                <Border IsVisible="{Binding IsMetro}" Background="{Binding Brush}"
+                                                                        CornerRadius="5" Padding="7,1">
+                                                                    <TextBlock Text="{Binding LineName}" Foreground="White" FontSize="14" />
+                                                                </Border>
+                                                            </Panel>
+                                                        </Button>
                                                         <TextBlock Text="{Binding LineDirection}" Foreground="#8892AB" FontSize="12"
                                                                    TextWrapping="Wrap" />
 

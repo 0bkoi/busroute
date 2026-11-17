@@ -37,6 +37,7 @@ public partial class SegmentViewModel : ViewModelBase
         Line = segment.Line;
         Board = new StopLink(segment.StopIds[0], names[0], isFirst ? "上车" : "换乘");
         LineName = LineViewModel.ShortName(segment.Line);
+        IsMetro = segment.Line.Mode == TransitMode.Metro;
         LineDirection = "开往 " + service.GetStopName(segment.Line.StopIds[segment.Line.StopIds.Length - 1])
             + " · 首班 " + segment.Line.FirstBus + " 末班 " + segment.Line.LastBus;
         RideText = (segment.StopIds.Count - 1) + " 站 · " + segment.Minutes + " 分钟";
@@ -51,6 +52,9 @@ public partial class SegmentViewModel : ViewModelBase
             MiddleStops.Add(new StopLink(segment.StopIds[i], names[i]));
         }
     }
+
+    /// <summary>这一段坐的是不是地铁。时间线上地铁的线路名画成官方颜色的色块。</summary>
+    public bool IsMetro { get; }
 
     /// <summary>上车前要不要先走一段。</summary>
     public bool HasWalkBefore { get; }

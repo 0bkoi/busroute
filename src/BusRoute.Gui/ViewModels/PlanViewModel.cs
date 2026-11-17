@@ -12,16 +12,6 @@ namespace BusRoute.Gui.ViewModels;
 /// </summary>
 public class PlanViewModel
 {
-    /// <summary>各段乘车依次使用的颜色，段数比颜色多时循环使用。地图上画路线时用同一组颜色。</summary>
-    public static readonly Color[] SegmentColors =
-    {
-        Color.Parse("#4FC3F7"),
-        Color.Parse("#FF8A65"),
-        Color.Parse("#81C784"),
-        Color.Parse("#BA68C8"),
-        Color.Parse("#FFD54F"),
-    };
-
     /// <summary>
     /// 由一个待选方案生成显示内容。
     /// </summary>
@@ -51,11 +41,13 @@ public class PlanViewModel
             SummaryText += " · 步行 " + Itinerary.WalkMeters + " 米";
         }
 
+        // 各段的颜色：地铁用官方颜色，公交依次取调色板里的颜色。地图上画这个方案时用同一组颜色。
+        Colors = new Color[Itinerary.Segments.Count];
         Segments = new List<SegmentViewModel>();
         for (int i = 0; i < Itinerary.Segments.Count; i++)
         {
-            Color color = SegmentColors[i % SegmentColors.Length];
-            Segments.Add(new SegmentViewModel(service, Itinerary.Segments[i], i == 0, color));
+            Colors[i] = LineColors.Of(Itinerary.Segments[i].Line, i);
+            Segments.Add(new SegmentViewModel(service, Itinerary.Segments[i], i == 0, Colors[i]));
         }
 
         // 换乘要走一段时，步行那一行写上从哪下车：“B 下车，步行约 390 米 · 5 分钟”。
@@ -90,6 +82,9 @@ public class PlanViewModel
         ShowDestination = HasFinalWalk || !HasSegments;
         DestinationText = "到达 " + to.Name;
     }
+
+    /// <summary>各段乘车的颜色，和 <see cref="Segments"/> 一一对应。</summary>
+    public Color[] Colors { get; }
 
     /// <summary>起点。地图上画起点标记和第一段步行时用。</summary>
     public Place From { get; }

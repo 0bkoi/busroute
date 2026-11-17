@@ -131,6 +131,12 @@ public class MapView : Control
     /// <summary>每个有位置的站点的世界坐标，按站点编号查。</summary>
     private Dictionary<int, Point> _stopPositions = new Dictionary<int, Point>();
 
+    /// <summary>地铁线路的形状和官方颜色。地铁只有几十条，不进线网缓存，每一帧直接画在线网上面。</summary>
+    private List<(IReadOnlyList<Point> Shape, Color Color)> _metroShapes = new List<(IReadOnlyList<Point> Shape, Color Color)>();
+
+    /// <summary>地铁站（有地铁线路经过的站点编号）。地图上画成白色圆环。</summary>
+    private HashSet<int> _metroStops = new HashSet<int>();
+
     /// <summary>
     /// 要突出显示的几条折线（世界坐标）：方案的每一段乘车、选中的线路，或者经过选中站点的各条线路。
     /// 突出显示的内容一换就重新算。
@@ -432,10 +438,21 @@ public class MapView : Control
             }
         }
 
+        // 公交进线网缓存；地铁单独记下，按官方颜色画。
         List<IReadOnlyList<Point>> lines = new List<IReadOnlyList<Point>>();
+        _metroShapes = new List<(IReadOnlyList<Point> Shape, Color Color)>();
+        _metroStops = new HashSet<int>();
         foreach (Line line in Service.Lines)
         {
-            lines.Add(LineShape(line));
+            if (line.Mode == TransitMode.Metro)
+            {
+                _metroShapes.Add((LineShape(line), LineColors.Of(line, 0)));
+                _metroStops.UnionWith(line.StopIds);
+            }
+            else
+            {
+                lines.Add(LineShape(line));
+            }
         }
 
         _network.SetLines(lines);
@@ -637,8 +654,7 @@ public class MapView : Control
                 int boardIndex = FindSegmentStart(line.StopIds, segments[i].StopIds);
                 _boardIndexes.Add(boardIndex);
 
-                Color color = PlanViewModel.SegmentColors[i % PlanViewModel.SegmentColors.Length];
-                AddShape(SegmentShape(segments[i], boardIndex), color, line);
+                AddShape(SegmentShape(segments[i], boardIndex), Plan.Colors[i], line);
                 for (int k = 0; k < segments[i].StopIds.Count; k++)
                 {
                     AddClickPoint(line, boardIndex < 0 ? -1 : boardIndex + k, segments[i].StopIds[k]);
@@ -650,7 +666,7 @@ public class MapView : Control
         else if (FocusLine != null)
         {
             // 线路：整条线一条折线。
-            AddShape(LineShape(FocusLine), PlanViewModel.SegmentColors[0], FocusLine);
+            AddShape(LineShape(FocusLine), LineColors.Of(FocusLine, 0), FocusLine);
             for (int k = 0; k < FocusLine.StopIds.Length; k++)
             {
                 AddClickPoint(FocusLine, k, FocusLine.StopIds[k]);
@@ -1058,16 +1074,19 @@ public class MapView : Control
             }
         }
 
-        if (Settings.ShowStops && Zoom >= Settings.StopsMinZoom)
+        // 地图上画出来了的站也能点（放大以后公交站、稍远一些时地铁站）。
+        foreach (KeyValuePair<int, Point> entry in _stopPositions)
         {
-            foreach (KeyValuePair<int, Point> entry in _stopPositions)
+            if (!IsStopShown(entry.Key))
             {
-                double distance = Distance(ToScreen(entry.Value), cursor);
-                if (distance < bestDistance)
-                {
-                    bestDistance = distance;
-                    best = entry.Key;
-                }
+                continue;
+            }
+
+            double distance = Distance(ToScreen(entry.Value), cursor);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = entry.Key;
             }
         }
 
@@ -1116,6 +1135,7 @@ public class MapView : Control
         double renderScaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         _network.Draw(context, Bounds.Size, _camera.Scale, _camera.Offset, Settings.NetworkOpacity, renderScaling);
 
+        DrawMetro(context);
         DrawStops(context);
 
         double reveal = RevealProgress();
@@ -1140,45 +1160,124 @@ public class MapView : Control
     }
 
     /// <summary>
-    /// 画站点。开关关着时不画；缩放级别不够时不画；放大到一定程度画圆点；再放大就加上站名。
+    /// 画地铁线路：官方颜色，比公交线网粗。有突出显示的内容时画淡一些。
+    /// </summary>
+    /// <param name="context">画图工具。</param>
+    private void DrawMetro(DrawingContext context)
+    {
+        if (!Settings.ShowMetro)
+        {
+            return;
+        }
+
+        double opacity = _shapes.Count == 0 ? 0.95 : 0.35;
+        foreach ((IReadOnlyList<Point> shape, Color color) in _metroShapes)
+        {
+            if (shape.Count < 2)
+            {
+                continue;
+            }
+
+            StreamGeometry geometry = new StreamGeometry();
+            using (StreamGeometryContext figure = geometry.Open())
+            {
+                figure.BeginFigure(ToScreen(shape[0]), false);
+                for (int i = 1; i < shape.Count; i++)
+                {
+                    figure.LineTo(ToScreen(shape[i]));
+                }
+
+                figure.EndFigure(false);
+            }
+
+            Pen pen = new Pen(new SolidColorBrush(color, opacity), Settings.MetroWidth, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+            context.DrawGeometry(null, pen, geometry);
+        }
+    }
+
+    /// <summary>
+    /// 一个站现在要不要画出来：地铁站和公交站各有自己的开关和起始缩放级别。
+    /// </summary>
+    /// <param name="stopId">站点编号。</param>
+    /// <returns>要画返回 true。</returns>
+    private bool IsStopShown(int stopId)
+    {
+        if (_metroStops.Contains(stopId))
+        {
+            return Settings.ShowMetro && Zoom >= Settings.MetroStopsMinZoom;
+        }
+
+        return Settings.ShowStops && Zoom >= Settings.StopsMinZoom;
+    }
+
+    /// <summary>
+    /// 画站点。公交站是小圆点，地铁站是白色圆环（看得更远时就显示）；再放大就加上站名。
+    /// 开关关着时不画；缩放级别不够时不画。
     /// </summary>
     /// <param name="context">画图工具。</param>
     private void DrawStops(DrawingContext context)
     {
-        if (Service == null || !Settings.ShowStops || Zoom < Settings.StopsMinZoom)
+        if (Service == null)
         {
             return;
         }
 
-        // 只处理落在屏幕里的站点。
-        List<Stop> visible = new List<Stop>();
+        // 只处理落在屏幕里、现在该画的站点。
+        List<Stop> busStops = new List<Stop>();
+        List<Stop> metroStops = new List<Stop>();
         Rect screen = new Rect(Bounds.Size);
         foreach (Stop stop in Service.Stops)
         {
-            if (_stopPositions.TryGetValue(stop.Id, out Point position) && screen.Contains(ToScreen(position)))
+            if (_stopPositions.TryGetValue(stop.Id, out Point position)
+                && IsStopShown(stop.Id)
+                && screen.Contains(ToScreen(position)))
             {
-                visible.Add(stop);
+                (_metroStops.Contains(stop.Id) ? metroStops : busStops).Add(stop);
             }
         }
 
         double radius = Settings.StopDotSize;
-        foreach (Stop stop in visible)
+        foreach (Stop stop in busStops)
         {
             context.DrawEllipse(StopBrush, null, ToScreen(_stopPositions[stop.Id]), radius, radius);
         }
 
-        if (!Settings.ShowStopNames || Zoom < Settings.NamesMinZoom)
+        // 地铁站画在公交站上面：白底、深色边，比公交站大一圈。
+        double metroRadius = Settings.StopDotSize + 1.5;
+        Pen metroPen = new Pen(OutlineBrush, 1.5);
+        foreach (Stop stop in metroStops)
         {
-            return;
+            context.DrawEllipse(Brushes.White, metroPen, ToScreen(_stopPositions[stop.Id]), metroRadius, metroRadius);
         }
 
         // 站名一个一个写，会和已经写了的站名重叠的就不写。
-        // 这样站点稀的地方每个都有名字，密的地方显示其中一部分，再放大就都出来了。
+        // 这样站点稀的地方每个都有名字，密的地方显示其中一部分，再放大就都出来了。地铁站名先写，优先占位置。
         List<Rect> usedAreas = new List<Rect>();
-        foreach (Stop stop in visible)
+        if (Zoom >= Settings.MetroNamesMinZoom)
         {
-            DrawLabel(context, stop.Name, ToScreen(_stopPositions[stop.Id]), LabelBrush, Settings.LabelSize, usedAreas, true);
+            foreach (Stop stop in metroStops)
+            {
+                DrawLabel(context, MetroStationName(stop.Name), ToScreen(_stopPositions[stop.Id]), Brushes.White, Settings.LabelSize + 1, usedAreas, true);
+            }
         }
+
+        if (Settings.ShowStopNames && Zoom >= Settings.NamesMinZoom)
+        {
+            foreach (Stop stop in busStops)
+            {
+                DrawLabel(context, stop.Name, ToScreen(_stopPositions[stop.Id]), LabelBrush, Settings.LabelSize, usedAreas, true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 地铁站在地图上显示的名字：去掉数据里为了和公交站区分而加的“(地铁站)”，圆环已经说明它是地铁站了。
+    /// </summary>
+    /// <param name="name">站名。</param>
+    /// <returns>地图上显示的名字。</returns>
+    private static string MetroStationName(string name)
+    {
+        return name.Replace("(地铁站)", "");
     }
 
     /// <summary>
@@ -1314,7 +1413,7 @@ public class MapView : Control
         for (int i = 0; i < count; i++)
         {
             RideSegment segment = plan.Segments[i];
-            Color color = PlanViewModel.SegmentColors[i % PlanViewModel.SegmentColors.Length];
+            Color color = Plan!.Colors[i];
             string boardWord = i > 0 ? "换乘 " : walkAtStart ? "上车 " : "起 ";
             if (SegmentStop(i, 0, out Point board))
             {
@@ -1389,7 +1488,7 @@ public class MapView : Control
 
         // 先写起点和终点，它们优先占位置；再写中间的站名。
         List<Rect> usedAreas = new List<Rect>();
-        Color color = PlanViewModel.SegmentColors[0];
+        Color color = LineColors.Of(line, 0);
         if (TryGetPlatform(line, 0, out Point first))
         {
             DrawKeyStop(context, first, line.StopIds[0], color, "起 ", usedAreas);
@@ -1427,7 +1526,7 @@ public class MapView : Control
         }
 
         Point center = ToScreen(position);
-        Color color = PlanViewModel.SegmentColors[0];
+        Color color = LineColors.Palette[0];
         double radius = Settings.KeyStopSize + 1;
         if (reveal < 1)
         {

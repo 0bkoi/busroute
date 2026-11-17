@@ -172,7 +172,14 @@ public partial class MainViewModel : ViewModelBase
     /// <summary>“路线”页输入卡下面那一行：当前的规划设置摘要，点一下打开规划设置面板。</summary>
     public string QuerySummary
     {
-        get { return "每段步行不超过 " + Query.MaxWalkMeters + " 米 · 规划设置"; }
+        get
+        {
+            string modes = Query.UseBus && Query.UseMetro ? "公交 + 地铁"
+                : Query.UseMetro ? "只坐地铁"
+                : Query.UseBus ? "只坐公交"
+                : "没选交通方式";
+            return modes + " · 每段步行不超过 " + Query.MaxWalkMeters + " 米 · 规划设置 ▸";
+        }
     }
 
     /// <summary>最近一次建图用的速度。规划设置里的速度和它不同时才重新建图。</summary>
@@ -514,6 +521,12 @@ public partial class MainViewModel : ViewModelBase
         FromText = from.Text;
         ToText = to.Text;
 
+        if (!Query.UseBus && !Query.UseMetro)
+        {
+            Message = "公交和地铁至少要选一种，在规划设置里打开。";
+            return;
+        }
+
         if (from.Endpoint.IsStop && from.Endpoint.StopId == to.Endpoint.StopId)
         {
             Message = "起点和终点是同一个站。";
@@ -530,8 +543,8 @@ public partial class MainViewModel : ViewModelBase
         {
             // 题目要求：无法匹配到公交路线时给出提示。
             Message = Query.MaxWalkMeters < TransitGraph.MaxWalkEdgeMeters
-                ? "找不到可以到达的公交路线。可以在规划设置里把步行距离调大。"
-                : "找不到可以到达的公交路线。";
+                ? "找不到可以到达的路线。可以在规划设置里把步行距离调大。"
+                : "找不到可以到达的路线。";
             return;
         }
 

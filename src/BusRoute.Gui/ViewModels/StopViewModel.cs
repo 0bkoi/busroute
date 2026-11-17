@@ -24,7 +24,7 @@ public class StopViewModel
         Name = stop.Name;
 
         // 把所有线路看一遍，站点序列里有这个站的就是经过它的线路。
-        // 编号相同的线路（同一路车的两个方向）用同一种颜色，不同编号依次取下一种颜色。
+        // 编号相同的线路（同一路车的两个方向）用同一种颜色，不同编号依次取下一种颜色；地铁用官方颜色。
         Lines = new List<LineLink>();
         Dictionary<string, Color> colorOfName = new Dictionary<string, Color>();
         foreach (Line line in service.Lines)
@@ -35,7 +35,7 @@ public class StopViewModel
                 string name = LineViewModel.ShortName(line);
                 if (!colorOfName.ContainsKey(name))
                 {
-                    colorOfName[name] = LineColors[colorOfName.Count % LineColors.Length];
+                    colorOfName[name] = LineColors.Of(line, colorOfName.Count);
                 }
 
                 string direction = "开往 " + service.GetStopName(line.StopIds[line.StopIds.Length - 1]);
@@ -45,26 +45,6 @@ public class StopViewModel
 
         SummaryText = Lines.Count == 0 ? "没有线路经过这个站" : "经过 " + Lines.Count + " 条线路（分方向计）";
     }
-
-    /// <summary>
-    /// 经过同一个站的各条线路依次使用的颜色。12 种在深色底上都看得清、互相也分得开；
-    /// 一个站经过的线路编号一般不超过 12 个，超过时循环使用。
-    /// </summary>
-    public static readonly Color[] LineColors =
-    {
-        Color.Parse("#4FC3F7"),
-        Color.Parse("#FF8A65"),
-        Color.Parse("#81C784"),
-        Color.Parse("#BA68C8"),
-        Color.Parse("#FFD54F"),
-        Color.Parse("#F06292"),
-        Color.Parse("#4DB6AC"),
-        Color.Parse("#9575CD"),
-        Color.Parse("#AED581"),
-        Color.Parse("#FFB74D"),
-        Color.Parse("#64B5F6"),
-        Color.Parse("#E57373"),
-    };
 
     /// <summary>对应的站点，地图突出显示它。</summary>
     public Stop Stop { get; }
