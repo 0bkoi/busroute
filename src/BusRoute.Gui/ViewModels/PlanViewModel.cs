@@ -27,9 +27,13 @@ public class PlanViewModel
     /// </summary>
     /// <param name="service">公交服务，用来由站点编号查站名。</param>
     /// <param name="option">待选方案。</param>
-    public PlanViewModel(TransitService service, PlanOption option)
+    /// <param name="from">起点。</param>
+    /// <param name="to">终点。</param>
+    public PlanViewModel(TransitService service, PlanOption option, Place from, Place to)
     {
         Itinerary = option.Itinerary;
+        From = from;
+        To = to;
 
         // 选项卡地方小，用短一点的说法。
         ShortLabel = option.Label
@@ -39,7 +43,13 @@ public class PlanViewModel
             .Replace(" / ", " · ");
         MinutesText = Itinerary.TotalMinutes + "′";
         TotalText = Itinerary.TotalMinutes + " 分钟";
-        SummaryText = "换乘 " + Itinerary.TransferCount + " 次 · " + Itinerary.StopCount + " 站";
+        SummaryText = Itinerary.Segments.Count == 0
+            ? "不用坐车，走过去就行"
+            : "换乘 " + Itinerary.TransferCount + " 次 · " + Itinerary.StopCount + " 站";
+        if (Itinerary.WalkMeters > 0)
+        {
+            SummaryText += " · 步行 " + Itinerary.WalkMeters + " 米";
+        }
 
         Segments = new List<SegmentViewModel>();
         for (int i = 0; i < Itinerary.Segments.Count; i++)
@@ -48,10 +58,65 @@ public class PlanViewModel
             Segments.Add(new SegmentViewModel(service, Itinerary.Segments[i], i == 0, color));
         }
 
-        SegmentViewModel last = Segments[Segments.Count - 1];
-        Arrive = last.Alight;
-        ArriveBrush = last.Brush;
+        // 换乘要走一段时，步行那一行写上从哪下车：“B 下车，步行约 390 米 · 5 分钟”。
+        for (int i = 1; i < Segments.Count; i++)
+        {
+            if (Segments[i].HasWalkBefore)
+            {
+                Segments[i].WalkBeforeText = Segments[i - 1].Alight.Name + " 下车，" + Segments[i].WalkBeforeText;
+            }
+        }
+
+        // 时间线的开头：起点不是上车站时（要先走一段，或者一段车都不坐），先写“从哪出发”。
+        ShowOrigin = Segments.Count == 0 || Segments[0].HasWalkBefore;
+        OriginText = "从 " + from.Name + " 出发";
+
+        // 时间线的结尾：最后一段下车，然后可能还要走一段到终点。
+        HasSegments = Segments.Count > 0;
+        if (HasSegments)
+        {
+            SegmentViewModel last = Segments[Segments.Count - 1];
+            Arrive = last.Alight;
+            ArriveBrush = last.Brush;
+        }
+        else
+        {
+            Arrive = new StopLink(-1, "", "");
+            ArriveBrush = Brushes.White;
+        }
+
+        HasFinalWalk = Itinerary.FinalWalkMeters > 0;
+        FinalWalkText = SegmentViewModel.WalkText(Itinerary.FinalWalkMeters, Itinerary.FinalWalkMinutes);
+        ShowDestination = HasFinalWalk || !HasSegments;
+        DestinationText = "到达 " + to.Name;
     }
+
+    /// <summary>起点。地图上画起点标记和第一段步行时用。</summary>
+    public Place From { get; }
+
+    /// <summary>终点。</summary>
+    public Place To { get; }
+
+    /// <summary>是否在时间线开头单独写一行“从哪出发”。</summary>
+    public bool ShowOrigin { get; }
+
+    /// <summary>“从哪出发”那一行的文字。</summary>
+    public string OriginText { get; }
+
+    /// <summary>有没有坐车。走过去就行的方案没有。</summary>
+    public bool HasSegments { get; }
+
+    /// <summary>下车以后还要不要走一段到终点。</summary>
+    public bool HasFinalWalk { get; }
+
+    /// <summary>最后一段步行的文字。</summary>
+    public string FinalWalkText { get; }
+
+    /// <summary>是否在时间线最后单独写一行“到达哪里”。</summary>
+    public bool ShowDestination { get; }
+
+    /// <summary>“到达哪里”那一行的文字。</summary>
+    public string DestinationText { get; }
 
     /// <summary>Core 算出的乘车方案，地图画路线时用它。</summary>
     public Itinerary Itinerary { get; }

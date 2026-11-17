@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -43,6 +45,16 @@ public partial class MainViewModel : ViewModelBase
         // 显示设置存在数据库旁边，测试时数据库换成临时文件，设置也跟着换，不会动到平时用的。
         string settingsFile = Path.Combine(Path.GetDirectoryName(AppData.DatabasePath)!, "display.json");
         Settings = JsonSettings.LoadAndTrack<DisplaySettings>(settingsFile);
+        Query = JsonSettings.LoadAndTrack<QuerySettings>(Path.Combine(Path.GetDirectoryName(settingsFile)!, "query.json"));
+
+        // 改了步行上限，已经有结果的话马上按新的上限重新查。
+        Query.PropertyChanged += (sender, e) =>
+        {
+            if (Plans.Count > 0 || Message.Length > 0)
+            {
+                SearchIfReady();
+            }
+        };
         LineSuggester = SuggestLines;
         StatusText = "共 " + service.Lines.Length + " 条线路，" + service.Stops.Length + " 个站点";
     }
@@ -135,6 +147,15 @@ public partial class MainViewModel : ViewModelBase
     /// <summary>右上角的显示设置面板是否展开。</summary>
     [ObservableProperty]
     public partial bool IsSettingsOpen { get; set; }
+
+    /// <summary>查询选项（步行上限），“路线”页输入卡下面那一行改它。</summary>
+    public QuerySettings Query { get; }
+
+    /// <summary>步行上限可以选的几个值，给下拉框用。</summary>
+    public int[] WalkChoices
+    {
+        get { return QuerySettings.WalkChoices; }
+    }
 
     /// <summary>显示设置，右上角的面板改它，地图读它。</summary>
     public DisplaySettings Settings { get; }
@@ -327,6 +348,42 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// 地图上右键点了空白处时的“从这里出发”：把这个位置写进起点输入框，形如“位置 32.08474, 118.90332”。
+    /// </summary>
+    /// <param name="latitude">纬度。</param>
+    /// <param name="longitude">经度。</param>
+    public void SetFromLocation(double latitude, double longitude)
+    {
+        FromText = LocationText(latitude, longitude);
+        TabIndex = 0;
+        SearchIfReady();
+    }
+
+    /// <summary>
+    /// 地图上右键点了空白处时的“到这里去”。
+    /// </summary>
+    /// <param name="latitude">纬度。</param>
+    /// <param name="longitude">经度。</param>
+    public void SetToLocation(double latitude, double longitude)
+    {
+        ToText = LocationText(latitude, longitude);
+        TabIndex = 0;
+        SearchIfReady();
+    }
+
+    /// <summary>
+    /// 一个位置写进输入框时的样子。
+    /// </summary>
+    /// <param name="latitude">纬度。</param>
+    /// <param name="longitude">经度。</param>
+    /// <returns>形如“位置 32.08474, 118.90332”。</returns>
+    private static string LocationText(double latitude, double longitude)
+    {
+        return "位置 " + latitude.ToString("F5", CultureInfo.InvariantCulture) + ", "
+            + longitude.ToString("F5", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
     /// 找离某个位置最近的站点（地图上右键点空白处时用）。
     /// </summary>
     /// <param name="latitude">纬度（GCJ-02，和数据一致）。</param>
@@ -370,7 +427,7 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// 按回车时执行：找到起点和终点对应的站点，算出待选方案。
+    /// 按回车时执行：把起点和终点的输入变成站点或位置，算出待选方案。
     /// </summary>
     [RelayCommand]
     private void Search()
@@ -380,39 +437,50 @@ public partial class MainViewModel : ViewModelBase
         DirectText = "";
         Message = "";
 
-        Stop? from = ResolveStop(FromText, "起点");
-        Stop? to = from == null ? null : ResolveStop(ToText, "终点");
+        Place? from = ResolvePlace(FromText, "起点");
+        Place? to = from == null ? null : ResolvePlace(ToText, "终点");
         if (from == null || to == null)
         {
             return;
         }
 
         // 输入的可能只是站名里的几个字，把输入框换成完整的站名，让用户看到实际用的是哪个站。
-        FromText = from.Name;
-        ToText = to.Name;
+        FromText = from.Text;
+        ToText = to.Text;
 
-        if (from.Id == to.Id)
+        if (from.Endpoint.IsStop && from.Endpoint.StopId == to.Endpoint.StopId)
         {
             Message = "起点和终点是同一个站。";
             return;
         }
 
-        List<PlanOption> options = _service.PlanAll(from.Id, to.Id);
-        if (options.Count == 0)
+        List<PlanOption> options = _service.PlanAll(from.Endpoint, to.Endpoint, Query.MaxWalkMeters);
+        if (options.Count == 0 && (NoStopNearby(from, "起点") || NoStopNearby(to, "终点")))
         {
-            // 题目要求：无法匹配到公交路线时给出提示。
-            Message = "这两个站之间没有可以到达的公交路线。";
             return;
         }
 
-        List<Line> direct = _service.FindDirectLines(from.Id, to.Id);
-        DirectText = direct.Count == 0
-            ? "没有直达线路，需要换乘"
-            : "直达线路：" + string.Join("、", direct.Select(LineViewModel.ShortName).Distinct());
+        if (options.Count == 0)
+        {
+            // 题目要求：无法匹配到公交路线时给出提示。
+            Message = Query.MaxWalkMeters < TransitGraph.MaxWalkEdgeMeters
+                ? "找不到可以到达的公交路线。可以试试把下面的步行距离调大。"
+                : "找不到可以到达的公交路线。";
+            return;
+        }
+
+        // 直达线路只在起点终点都是站点时才有意义。
+        if (from.Endpoint.IsStop && to.Endpoint.IsStop)
+        {
+            List<Line> direct = _service.FindDirectLines(from.Endpoint.StopId, to.Endpoint.StopId);
+            DirectText = direct.Count == 0
+                ? "没有直达线路"
+                : "直达线路：" + string.Join("、", direct.Select(LineViewModel.ShortName).Distinct());
+        }
 
         foreach (PlanOption option in options)
         {
-            Plans.Add(new PlanViewModel(_service, option));
+            Plans.Add(new PlanViewModel(_service, option, from, to));
         }
 
         SelectedPlan = Plans[0];
@@ -431,18 +499,51 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// 把输入框里的文字变成一个站点：取匹配得最好的那个。
+    /// 起点或终点是一个位置、而且步行范围内没有车站时，设置提示信息说明原因。
+    /// </summary>
+    /// <param name="place">起点或终点。</param>
+    /// <param name="what">“起点”或“终点”。</param>
+    /// <returns>确实是这个原因（已设置提示信息）返回 true。</returns>
+    private bool NoStopNearby(Place place, string what)
+    {
+        if (place.Endpoint.IsStop)
+        {
+            return false;
+        }
+
+        Stop? nearest = FindNearestStop(place.Location.Latitude, place.Location.Longitude, out double meters);
+
+        // 步行距离按直线距离乘 1.3 估算，和 Core 里一致。
+        double walk = meters * Geo.DetourFactor;
+        if (nearest == null || walk <= Query.MaxWalkMeters)
+        {
+            return false;
+        }
+
+        Message = what + "附近 " + Query.MaxWalkMeters + " 米内没有车站，最近的是" + nearest.Name
+            + "（步行约 " + Math.Round(walk / 10) * 10 + " 米）。可以把下面的步行距离调大。";
+        return true;
+    }
+
+    /// <summary>
+    /// 把输入框里的文字变成起点或终点：是两个数就当作经纬度（位置），否则按站名找，取匹配得最好的站。
     /// </summary>
     /// <param name="text">输入框里的文字。</param>
     /// <param name="what">“起点”或“终点”，用在提示信息里。</param>
-    /// <returns>找到的站点；没输入或者找不到时返回 null，并设置提示信息。</returns>
-    private Stop? ResolveStop(string? text, string what)
+    /// <returns>起点或终点；没输入或者找不到时返回 null，并设置提示信息。</returns>
+    private Place? ResolvePlace(string? text, string what)
     {
         string keyword = (text ?? "").Trim();
         if (keyword.Length == 0)
         {
             Message = "请输入" + what + "。";
             return null;
+        }
+
+        if (TryParseLocation(keyword, out double latitude, out double longitude))
+        {
+            GeoPoint location = new GeoPoint(latitude, longitude);
+            return new Place(Endpoint.AtLocation(location), "地图上的点", LocationText(latitude, longitude), location);
         }
 
         List<Stop> matches = _service.FindStops(keyword);
@@ -452,6 +553,42 @@ public partial class MainViewModel : ViewModelBase
             return null;
         }
 
-        return matches[0];
+        Stop stop = matches[0];
+        return new Place(Endpoint.AtStop(stop.Id), stop.Name, stop.Name, new GeoPoint(stop.Latitude, stop.Longitude));
+    }
+
+    /// <summary>
+    /// 判断输入的是不是经纬度：两个数，用逗号（中英文都行）或空格隔开，前面可以有“位置”两个字。
+    /// 第一个数大于 90 时当作“经度, 纬度”的顺序（从高德地图复制来的坐标是这个顺序）。
+    /// </summary>
+    /// <param name="text">输入的文字。</param>
+    /// <param name="latitude">纬度。</param>
+    /// <param name="longitude">经度。</param>
+    /// <returns>是经纬度返回 true。</returns>
+    public static bool TryParseLocation(string text, out double latitude, out double longitude)
+    {
+        latitude = 0;
+        longitude = 0;
+        Match match = Regex.Match(text, @"^\s*(位置)?\s*(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)\s*$");
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        double first = double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+        double second = double.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
+        if (Math.Abs(first) > 90)
+        {
+            (first, second) = (second, first);
+        }
+
+        if (Math.Abs(first) > 90 || Math.Abs(second) > 180)
+        {
+            return false;
+        }
+
+        latitude = first;
+        longitude = second;
+        return true;
     }
 }

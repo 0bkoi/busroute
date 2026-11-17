@@ -354,13 +354,13 @@
                                                      AsyncPopulator="{Binding StopSuggester}"
                                                      FilterMode="None" MinimumPrefixLength="1"
                                                      DropDownClosed="OnStopPicked"
-                                                     PlaceholderText="起点站，输入站名或其中几个字" />
+                                                     PlaceholderText="起点：站名，或在地图上右键选点" />
                                     <AutoCompleteBox Grid.Row="1" Grid.Column="1" Classes="plain"
                                                      Text="{Binding ToText, Mode=TwoWay}"
                                                      AsyncPopulator="{Binding StopSuggester}"
                                                      FilterMode="None" MinimumPrefixLength="1"
                                                      DropDownClosed="OnStopPicked"
-                                                     PlaceholderText="终点站，按回车查询" />
+                                                     PlaceholderText="终点：站名，或经纬度，按回车查询" />
 
                                     <Button Grid.RowSpan="2" Grid.Column="2" Classes="flat"
                                             Content="⇅" FontSize="17" Foreground="#9AA5BD" VerticalAlignment="Center"
@@ -368,6 +368,15 @@
                                             Command="{Binding SwapCommand}" />
                                 </Grid>
                             </Border>
+
+                            <!-- 查询选项：步行上限。改了马上按新的上限重新查。 -->
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="4,8,0,0">
+                                <TextBlock Text="每段步行不超过" Foreground="#9AA5BD" FontSize="12" VerticalAlignment="Center" />
+                                <ComboBox ItemsSource="{Binding WalkChoices}" SelectedItem="{Binding Query.MaxWalkMeters}"
+                                          FontSize="12" MinHeight="26" Padding="8,2"
+                                          ToolTip.Tip="换乘时、以及起点终点和车站之间，每一段最多走多远。0 表示只在同一个站换乘。" />
+                                <TextBlock Text="米" Foreground="#9AA5BD" FontSize="12" VerticalAlignment="Center" />
+                            </StackPanel>
 
                             <!-- 提示信息：没有内容时不占位置 -->
                             <TextBlock DockPanel.Dock="Top" Text="{Binding Message}" Foreground="#FF8A80"
@@ -406,11 +415,28 @@
                                     <TextBlock Text="{Binding DirectText}" Foreground="#8892AB" FontSize="12"
                                                TextWrapping="Wrap" Margin="0,2,0,12" />
 
+                                    <!-- 时间线的第一行：起点不是上车站时（要先走一段），先写“从哪出发”。 -->
+                                    <Grid ColumnDefinitions="22,*" IsVisible="{Binding SelectedPlan.ShowOrigin}">
+                                        <Ellipse Grid.Column="0" Width="12" Height="12" VerticalAlignment="Top" Margin="0,3,0,0"
+                                                 Fill="#0B1020" Stroke="#DDE4F2" StrokeThickness="2.5" />
+                                        <TextBlock Grid.Column="1" Text="{Binding SelectedPlan.OriginText}" Foreground="#DDE4F2"
+                                                   FontSize="13" Margin="8,0,0,0" TextWrapping="Wrap" />
+                                    </Grid>
+
                                     <!-- 时间线：每一段乘车是一行，左边是和地图同色的竖线，线的顶端是上车（或换乘）的圆点。
+                                         上车前要走路的，先有一行步行（左边是点线）。
                                          站名和线路名都可以点：点站名跳到“站点”页，点线路名跳到“线路”页。 -->
                                     <ItemsControl ItemsSource="{Binding SelectedPlan.Segments}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="vm:SegmentViewModel">
+                                                <StackPanel>
+                                                <Grid ColumnDefinitions="22,*" IsVisible="{Binding HasWalkBefore}">
+                                                    <Line Grid.Column="0" StartPoint="0,0" EndPoint="0,26" HorizontalAlignment="Center"
+                                                          Stroke="#9AA5BD" StrokeThickness="3" StrokeDashArray="0.1,2"
+                                                          StrokeLineCap="Round" Margin="0,2" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding WalkBeforeText}" Foreground="#9AA5BD"
+                                                               FontSize="12" Margin="8,7,0,7" TextWrapping="Wrap" />
+                                                </Grid>
                                                 <Grid ColumnDefinitions="22,*">
                                                     <!-- 竖线从圆点中心开始，往下多伸出一点，接到下一行的圆点上。 -->
                                                     <Border Grid.Column="0" Width="4" CornerRadius="2" Background="{Binding Brush}"
@@ -465,12 +491,13 @@
                                                         </ItemsControl>
                                                     </StackPanel>
                                                 </Grid>
+                                                </StackPanel>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
-                                    <!-- 时间线的最后一行：下车 -->
-                                    <Grid ColumnDefinitions="22,*">
+                                    <!-- 时间线：最后一段下车 -->
+                                    <Grid ColumnDefinitions="22,*" IsVisible="{Binding SelectedPlan.HasSegments}">
                                         <Ellipse Grid.Column="0" Width="12" Height="12" VerticalAlignment="Top" Margin="0,3,0,0"
                                                  Fill="{Binding SelectedPlan.ArriveBrush}" />
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="8,0,0,4">
@@ -480,6 +507,23 @@
                                                     CommandParameter="{Binding SelectedPlan.Arrive.Id}" />
                                             <TextBlock Text="下车" Foreground="#8892AB" FontSize="13" />
                                         </StackPanel>
+                                    </Grid>
+
+                                    <!-- 时间线：下车后（或者从起点）走到终点 -->
+                                    <Grid ColumnDefinitions="22,*" IsVisible="{Binding SelectedPlan.HasFinalWalk}">
+                                        <Line Grid.Column="0" StartPoint="0,0" EndPoint="0,26" HorizontalAlignment="Center"
+                                              Stroke="#9AA5BD" StrokeThickness="3" StrokeDashArray="0.1,2"
+                                              StrokeLineCap="Round" Margin="0,2" />
+                                        <TextBlock Grid.Column="1" Text="{Binding SelectedPlan.FinalWalkText}" Foreground="#9AA5BD"
+                                                   FontSize="12" Margin="8,7,0,7" TextWrapping="Wrap" />
+                                    </Grid>
+
+                                    <!-- 时间线：到达终点 -->
+                                    <Grid ColumnDefinitions="22,*" IsVisible="{Binding SelectedPlan.ShowDestination}">
+                                        <Ellipse Grid.Column="0" Width="12" Height="12" VerticalAlignment="Top" Margin="0,3,0,0"
+                                                 Fill="#FF8A65" />
+                                        <TextBlock Grid.Column="1" Text="{Binding SelectedPlan.DestinationText}" Foreground="#DDE4F2"
+                                                   FontSize="13" Margin="8,0,0,4" TextWrapping="Wrap" />
                                     </Grid>
                                 </StackPanel>
                             </ScrollViewer>

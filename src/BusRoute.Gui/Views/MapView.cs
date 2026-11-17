@@ -103,6 +103,12 @@ public class MapView : Control
     /// <summary>用哪种底图：有 CARTO 密钥就用 CARTO 的深色底图，否则用 OpenStreetMap 的（程序里调成深色）。</summary>
     private static readonly TileSource Basemap = ChooseBasemap();
 
+    /// <summary>起点标记的颜色，和输入卡里起点前面的圆点一样。</summary>
+    private static readonly Color OriginColor = Color.Parse("#4FC3F7");
+
+    /// <summary>终点标记的颜色，和输入卡里终点前面的圆点一样。</summary>
+    private static readonly Color DestinationColor = Color.Parse("#FF8A65");
+
     private static readonly IBrush BackgroundBrush = new SolidColorBrush(Color.Parse("#0B1020"));
     private static readonly Color NetworkColor = Color.Parse("#B34C6FB5");
     private static readonly Color DimNetworkColor = Color.Parse("#593A5488");
@@ -148,6 +154,9 @@ public class MapView : Control
 
     /// <summary>方案里每一段乘车的上车站在线路里是第几站；找不到时是 -1。和方案的各段一一对应。</summary>
     private List<int> _boardIndexes = new List<int>();
+
+    /// <summary>方案里要走路的几段：从哪走到哪（世界坐标）。地图上画成白色虚线。</summary>
+    private List<(Point From, Point To)> _walks = new List<(Point From, Point To)>();
 
     /// <summary>是否已经设置过初始视野。要等控件有了大小才能设置。</summary>
     private bool _viewReady;
@@ -615,6 +624,7 @@ public class MapView : Control
         _shapeLines = new List<Line?>();
         _clickPoints = new List<(int StopId, Point World)>();
         _boardIndexes = new List<int>();
+        _walks = new List<(Point From, Point To)>();
         _shapesLength = 0;
 
         if (Plan != null)
@@ -634,6 +644,8 @@ public class MapView : Control
                     AddClickPoint(line, boardIndex < 0 ? -1 : boardIndex + k, segments[i].StopIds[k]);
                 }
             }
+
+            FindWalks(Plan);
         }
         else if (FocusLine != null)
         {
@@ -675,6 +687,67 @@ public class MapView : Control
         }
 
         RequestFrame();
+    }
+
+    /// <summary>
+    /// 找出方案里要走路的几段，记进 <see cref="_walks"/>：
+    /// 从起点走到第一个上车站、换乘时从下车站走到上车站、从最后的下车站走到终点；一段车都不坐时，从起点直接走到终点。
+    /// 换乘时即使不算步行（同一个站），两个站台相距较远也画出来。
+    /// </summary>
+    /// <param name="plan">方案。</param>
+    private void FindWalks(PlanViewModel plan)
+    {
+        List<RideSegment> segments = plan.Itinerary.Segments;
+        Point? origin = PlaceWorld(plan.From);
+        Point? destination = PlaceWorld(plan.To);
+
+        if (segments.Count == 0)
+        {
+            if (origin is Point from && destination is Point to)
+            {
+                _walks.Add((from, to));
+            }
+
+            return;
+        }
+
+        if (segments[0].WalkMetersBefore > 0 && origin is Point start && SegmentStop(0, 0, out Point firstBoard))
+        {
+            _walks.Add((start, firstBoard));
+        }
+
+        for (int i = 1; i < segments.Count; i++)
+        {
+            if (SegmentStop(i - 1, segments[i - 1].StopIds.Count - 1, out Point alight)
+                && SegmentStop(i, 0, out Point board)
+                && (segments[i].WalkMetersBefore > 0 || ToMeters(Distance(alight, board)) > WalkDrawMeters))
+            {
+                _walks.Add((alight, board));
+            }
+        }
+
+        int lastIndex = segments.Count - 1;
+        if (plan.Itinerary.FinalWalkMeters > 0
+            && destination is Point end
+            && SegmentStop(lastIndex, segments[lastIndex].StopIds.Count - 1, out Point lastAlight))
+        {
+            _walks.Add((lastAlight, end));
+        }
+    }
+
+    /// <summary>
+    /// 起点或终点画在哪里（世界坐标）。
+    /// </summary>
+    /// <param name="place">起点或终点。</param>
+    /// <returns>位置；没有位置（手动录入、没填经纬度的站）时返回 null。</returns>
+    private static Point? PlaceWorld(Place place)
+    {
+        if (place.Location.Latitude == 0 && place.Location.Longitude == 0)
+        {
+            return null;
+        }
+
+        return Project(place.Location.Latitude, place.Location.Longitude);
     }
 
     /// <summary>
@@ -734,15 +807,25 @@ public class MapView : Control
         double minY = double.MaxValue;
         double maxX = double.MinValue;
         double maxY = double.MinValue;
+        List<Point> points = new List<Point>();
         foreach (List<Point> shape in _shapes)
         {
-            foreach (Point point in shape)
-            {
-                minX = Math.Min(minX, point.X);
-                maxX = Math.Max(maxX, point.X);
-                minY = Math.Min(minY, point.Y);
-                maxY = Math.Max(maxY, point.Y);
-            }
+            points.AddRange(shape);
+        }
+
+        // 要走路的几段也要放进画面（起点终点是地图上的点时，它们不在任何线路上）。
+        foreach ((Point from, Point to) in _walks)
+        {
+            points.Add(from);
+            points.Add(to);
+        }
+
+        foreach (Point point in points)
+        {
+            minX = Math.Min(minX, point.X);
+            maxX = Math.Max(maxX, point.X);
+            minY = Math.Min(minY, point.Y);
+            maxY = Math.Max(maxY, point.Y);
         }
 
         if (minX > maxX)
@@ -1208,35 +1291,46 @@ public class MapView : Control
             }
         }
 
-        // 第三遍：换乘时如果下车的站台和上车的站台不在一处，中间画一段虚线表示步行。
-        for (int i = 1; i < plan.Segments.Count; i++)
+        // 第三遍：要走路的几段，画成虚线。
+        foreach ((Point from, Point to) in _walks)
         {
-            RideSegment previous = plan.Segments[i - 1];
-            if (SegmentStop(i - 1, previous.StopIds.Count - 1, out Point alight)
-                && SegmentStop(i, 0, out Point board)
-                && ToMeters(Distance(alight, board)) > WalkDrawMeters)
-            {
-                DrawWalk(context, alight, board);
-            }
+            DrawWalk(context, from, to);
         }
 
-        // 第四遍：上车、换乘、下车的站，大圆点加站名。
-        // usedAreas 记下已经写了字的位置，后面的站名和它们重叠时往下挪。
+        // 第四遍：起点、上车、换乘、下车、终点，大圆点加文字。
+        // 开头要先走一段时，起点和上车站分开标；结尾要走一段时，下车站和终点分开标。
+        // usedAreas 记下已经写了字的位置，后面的文字和它们重叠时往下挪。
         List<Rect> usedAreas = new List<Rect>();
-        for (int i = 0; i < plan.Segments.Count; i++)
+        int count = plan.Segments.Count;
+        bool walkAtStart = count == 0 || plan.Segments[0].WalkMetersBefore > 0;
+        bool walkAtEnd = count == 0 || plan.FinalWalkMeters > 0;
+        PlanViewModel view = Plan!;
+
+        if (walkAtStart && PlaceWorld(view.From) is Point origin)
+        {
+            DrawMarker(context, origin, OriginColor, "起 " + view.From.Name, usedAreas);
+        }
+
+        for (int i = 0; i < count; i++)
         {
             RideSegment segment = plan.Segments[i];
             Color color = PlanViewModel.SegmentColors[i % PlanViewModel.SegmentColors.Length];
+            string boardWord = i > 0 ? "换乘 " : walkAtStart ? "上车 " : "起 ";
             if (SegmentStop(i, 0, out Point board))
             {
-                DrawKeyStop(context, board, segment.StopIds[0], color, i == 0 ? "起 " : "换乘 ", usedAreas);
+                DrawKeyStop(context, board, segment.StopIds[0], color, boardWord, usedAreas);
             }
 
             int last = segment.StopIds.Count - 1;
-            if (i == plan.Segments.Count - 1 && SegmentStop(i, last, out Point alight))
+            if (i == count - 1 && SegmentStop(i, last, out Point alight))
             {
-                DrawKeyStop(context, alight, segment.StopIds[last], color, "终 ", usedAreas);
+                DrawKeyStop(context, alight, segment.StopIds[last], color, walkAtEnd ? "下车 " : "终 ", usedAreas);
             }
+        }
+
+        if (walkAtEnd && PlaceWorld(view.To) is Point destination)
+        {
+            DrawMarker(context, destination, DestinationColor, "终 " + view.To.Name, usedAreas);
         }
     }
 
@@ -1374,10 +1468,23 @@ public class MapView : Control
             return;
         }
 
+        DrawMarker(context, world, color, prefix + Service.GetStopName(stopId), usedAreas);
+    }
+
+    /// <summary>
+    /// 画一个大圆点（白底彩边），旁边写一行字。
+    /// </summary>
+    /// <param name="context">画图工具。</param>
+    /// <param name="world">画在哪里（世界坐标）。</param>
+    /// <param name="color">圆点边框的颜色。</param>
+    /// <param name="text">文字。</param>
+    /// <param name="usedAreas">已经写了字的位置，用来避开重叠。</param>
+    private void DrawMarker(DrawingContext context, Point world, Color color, string text, List<Rect> usedAreas)
+    {
         Point center = ToScreen(world);
         double radius = Settings.KeyStopSize;
         context.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(color), 3), center, radius, radius);
-        DrawLabel(context, prefix + Service.GetStopName(stopId), center, Brushes.White, Settings.KeyLabelSize, usedAreas);
+        DrawLabel(context, text, center, Brushes.White, Settings.KeyLabelSize, usedAreas);
     }
 
     /// <summary>

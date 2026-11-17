@@ -158,7 +158,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// 在地图上点了右键：弹出菜单。点在站点上，菜单是对这个站的操作；
-    /// 点在空白处，先找离这里最近的站，菜单是对那个站的操作。
+    /// 点在空白处，可以把这个位置当作起点或终点。
     /// </summary>
     /// <param name="stopId">点中的站点编号；没点中站点时是 -1。</param>
     /// <param name="latitude">点的位置的纬度。</param>
@@ -170,31 +170,34 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 第一行是说明，不能点。
-        string title;
+        ContextMenu menu = new ContextMenu();
         if (stopId >= 0)
         {
-            title = viewModel.Service.GetStopName(stopId);
+            // 点在站点上：对这个站的操作。第一行是站名，不能点。
+            int id = stopId;
+            menu.Items.Add(new MenuItem { Header = viewModel.Service.GetStopName(stopId), IsEnabled = false });
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MenuEntry("查看这个站", () => viewModel.ShowStopCommand.Execute(id)));
+            menu.Items.Add(MenuEntry("从这个站出发", () => viewModel.SetFrom(id)));
+            menu.Items.Add(MenuEntry("到这个站去", () => viewModel.SetTo(id)));
         }
         else
         {
-            Stop? nearest = viewModel.FindNearestStop(latitude, longitude, out double meters);
-            if (nearest == null)
-            {
-                return;
-            }
+            // 点在空白处：以这个位置为起点或终点（先走到附近的站），也可以看看最近的站。
+            menu.Items.Add(MenuEntry("从这里出发", () => viewModel.SetFromLocation(latitude, longitude)));
+            menu.Items.Add(MenuEntry("到这里去", () => viewModel.SetToLocation(latitude, longitude)));
 
-            stopId = nearest.Id;
-            title = "最近的站：" + nearest.Name + "（约 " + Math.Round(meters) + " 米）";
+            Stop? nearest = viewModel.FindNearestStop(latitude, longitude, out double meters);
+            if (nearest != null)
+            {
+                int id = nearest.Id;
+                menu.Items.Add(new Separator());
+                menu.Items.Add(MenuEntry(
+                    "查看最近的站：" + nearest.Name + "（约 " + Math.Round(meters) + " 米）",
+                    () => viewModel.ShowStopCommand.Execute(id)));
+            }
         }
 
-        int id = stopId;
-        ContextMenu menu = new ContextMenu();
-        menu.Items.Add(new MenuItem { Header = title, IsEnabled = false });
-        menu.Items.Add(new Separator());
-        menu.Items.Add(MenuEntry("查看这个站", () => viewModel.ShowStopCommand.Execute(id)));
-        menu.Items.Add(MenuEntry("从这里出发", () => viewModel.SetFrom(id)));
-        menu.Items.Add(MenuEntry("到这里去", () => viewModel.SetTo(id)));
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem
         {

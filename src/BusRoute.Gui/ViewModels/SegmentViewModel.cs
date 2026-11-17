@@ -40,6 +40,8 @@ public partial class SegmentViewModel : ViewModelBase
         LineDirection = "开往 " + service.GetStopName(segment.Line.StopIds[segment.Line.StopIds.Length - 1])
             + " · 首班 " + segment.Line.FirstBus + " 末班 " + segment.Line.LastBus;
         RideText = (segment.StopIds.Count - 1) + " 站 · " + segment.Minutes + " 分钟";
+        HasWalkBefore = segment.WalkMetersBefore > 0;
+        WalkBeforeText = WalkText(segment.WalkMetersBefore, segment.WalkMinutesBefore);
         Alight = new StopLink(segment.StopIds[names.Count - 1], names[names.Count - 1], "下车");
 
         // 中间站：去掉上车站和下车站。
@@ -48,6 +50,23 @@ public partial class SegmentViewModel : ViewModelBase
         {
             MiddleStops.Add(new StopLink(segment.StopIds[i], names[i]));
         }
+    }
+
+    /// <summary>上车前要不要先走一段。</summary>
+    public bool HasWalkBefore { get; }
+
+    /// <summary>上车前那一段步行的文字。换乘时由 <see cref="PlanViewModel"/> 在前面补上“在哪下车”。</summary>
+    public string WalkBeforeText { get; set; }
+
+    /// <summary>
+    /// 一段步行的说明文字。
+    /// </summary>
+    /// <param name="meters">米数。</param>
+    /// <param name="minutes">分钟数。</param>
+    /// <returns>例如“步行约 390 米 · 5 分钟”。</returns>
+    public static string WalkText(int meters, int minutes)
+    {
+        return "步行约 " + meters + " 米 · " + minutes + " 分钟";
     }
 
     /// <summary>这一段的颜色。</summary>
