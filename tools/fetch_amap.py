@@ -147,6 +147,48 @@ def meters_between_stops(stops, polyline):
     return result
 
 
+def simplify(points, tolerance_m):
+    """抽稀折线：去掉几乎在一条直线上的点，形状的偏差不超过 tolerance_m 米。
+
+    用的是 Douglas-Peucker 算法：先只保留首尾两点；找出离“首尾连线”最远的点，
+    如果它离得比容许的偏差远，就保留它，并对它左右两半各自重复这个过程。
+    """
+    if len(points) < 3:
+        return points
+
+    # 先把经纬度换成以米为单位的平面坐标，才能直接算距离。
+    k = math.cos(math.radians(points[0][1]))
+    flat = [(lon * 111320 * k, lat * 110540) for lon, lat in points]
+
+    keep = [False] * len(points)
+    keep[0] = keep[-1] = True
+    todo = [(0, len(points) - 1)]
+    while todo:
+        first, last = todo.pop()
+        ax, ay = flat[first]
+        bx, by = flat[last]
+        dx, dy = bx - ax, by - ay
+        length = math.hypot(dx, dy)
+
+        farthest, farthest_distance = -1, tolerance_m
+        for i in range(first + 1, last):
+            px, py = flat[i]
+            if length == 0:
+                distance = math.hypot(px - ax, py - ay)
+            else:
+                # 点到直线的距离 = 叉积的绝对值 / 底边长度。
+                distance = abs(dx * (py - ay) - dy * (px - ax)) / length
+            if distance > farthest_distance:
+                farthest, farthest_distance = i, distance
+
+        if farthest >= 0:
+            keep[farthest] = True
+            todo.append((first, farthest))
+            todo.append((farthest, last))
+
+    return [point for point, kept in zip(points, keep) if kept]
+
+
 def format_time(text):
     """把 "0530" 变成 "05:30"；空的或格式不对的返回 None。"""
     if isinstance(text, str) and len(text) == 4 and text.isdigit():
@@ -168,6 +210,11 @@ def convert(busline):
         ],
         "metersToNext": meters_between_stops(coordinates, busline.get("polyline") or ""),
     }
+
+    # 线路沿道路走过的形状，只用来画图。原始折线每条线路有几百个点，抽稀到偏差不超过 5 米。
+    polyline = [parse_point(p) for p in (busline.get("polyline") or "").split(";") if p]
+    if len(polyline) >= 2:
+        line["path"] = [[round(lon, 5), round(lat, 5)] for lon, lat in simplify(polyline, 5)]
 
     first = format_time(busline.get("start_time"))
     last = format_time(busline.get("end_time"))
@@ -254,12 +301,10 @@ def main():
                 renamed += 1
     print(f"统一了 {renamed} 处站名写法")
 
-    output = {
-        "source": "高德开放平台公交线路查询",
-        "coordinates": "GCJ-02",
-        "lines": list(lines.values()),
-    }
-    OUTPUT.write_text(json.dumps(output, ensure_ascii=False, indent=1), encoding="utf-8")
+    # 每条线路写成一行：文件不会因为缩进变得很大，以后数据有变化时也能看出是哪条线路变了。
+    rows = [json.dumps(line, ensure_ascii=False, separators=(",", ":")) for line in lines.values()]
+    text = '{"source":"高德开放平台公交线路查询","coordinates":"GCJ-02","lines":[\n' + ",\n".join(rows) + "\n]}\n"
+    OUTPUT.write_text(text, encoding="utf-8")
     print(f"完成：{len(lines)} 条线路，已写入 {OUTPUT}")
 
 
