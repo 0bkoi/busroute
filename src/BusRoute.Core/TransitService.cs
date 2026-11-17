@@ -198,6 +198,23 @@ public class TransitService
     }
 
     /// <summary>
+    /// 按某种策略重新搜索一次，返回搜索过程：各个站按被搜到的先后排好。用来在地图上回放搜索过程。
+    /// 和 <see cref="Plan(Endpoint, Endpoint, RouteOptions)"/> 用的是同一个算法、同样的条件，只是多了记录。
+    /// </summary>
+    /// <param name="from">起点。</param>
+    /// <param name="to">终点。</param>
+    /// <param name="options">查询条件。</param>
+    /// <returns>按被搜到的先后顺序排好的站。</returns>
+    public List<SettledStop> TraceSearch(Endpoint from, Endpoint to, RouteOptions options)
+    {
+        SearchTrace trace = new SearchTrace();
+        List<WalkLink> starts = _graph.StartLinks(from, options.MaxWalkMeters);
+        List<WalkLink> ends = _graph.EndLinks(to, options.MaxWalkMeters);
+        PathFinder.FindPath(_graph, starts, ends, options, trace);
+        return trace.ToStops(_graph);
+    }
+
+    /// <summary>
     /// 三种策略各算一个方案，供用户比较和挑选（站到站，步行上限用默认值）。
     /// </summary>
     /// <param name="fromStopId">起点站编号。</param>

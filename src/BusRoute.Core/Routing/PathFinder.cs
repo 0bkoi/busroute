@@ -35,8 +35,10 @@ public static class PathFinder
     /// <param name="starts">起点节点，以及走到那里的时间。</param>
     /// <param name="ends">终点节点，以及从那里走到终点的时间。</param>
     /// <param name="options">查询条件：每条边能不能走、代价多少，都问它。</param>
+    /// <param name="trace">过程记录：不为 null 时，每确定一个节点就记进去（用来回放搜索过程）。</param>
     /// <returns>依次经过的节点编号（不含虚拟终点）；到不了时返回 null。</returns>
-    public static List<int>? FindPath(TransitGraph graph, List<WalkLink> starts, List<WalkLink> ends, RouteOptions options)
+    public static List<int>? FindPath(
+        TransitGraph graph, List<WalkLink> starts, List<WalkLink> ends, RouteOptions options, SearchTrace? trace = null)
     {
         int nodeCount = graph.NodeCount;
 
@@ -105,6 +107,9 @@ public static class PathFinder
                 found = true;
                 break;
             }
+
+            // 记下这个刚被确定的节点：它的代价从此不会再变。
+            trace?.Add(node, dist[node], prev[node]);
 
             // 松弛：看看经过 node 再走一条边，能不能让邻居的代价变小。
             List<Edge> edges = graph.GetEdges(node);
