@@ -11,17 +11,6 @@ namespace BusRoute.Cli;
 /// </summary>
 internal static class QueryMenu
 {
-    /// <summary>三种策略，按显示顺序排列。</summary>
-    private static readonly Strategy[] Strategies = new Strategy[]
-    {
-        Strategy.ShortestTime,
-        Strategy.FewestTransfers,
-        Strategy.FewestStops,
-    };
-
-    /// <summary>三种策略的中文名，和 <see cref="Strategies"/> 一一对应。</summary>
-    private static readonly string[] StrategyNames = new string[] { "时间最短", "换乘最少", "站数最少" };
-
     /// <summary>
     /// 普通用户的主菜单。
     /// </summary>
@@ -116,46 +105,24 @@ internal static class QueryMenu
             AnsiConsole.MarkupLine("直达线路：[green]" + Markup.Escape(names) + "[/]");
         }
 
-        // 二、三种策略各算一个方案。
-        Itinerary?[] plans = new Itinerary?[Strategies.Length];
-        for (int i = 0; i < Strategies.Length; i++)
-        {
-            plans[i] = service.Plan(from.Id, to.Id, Strategies[i]);
-        }
-
-        if (plans[0] == null)
+        // 二、三种策略各算一个方案，相同的已经合并。
+        List<PlanOption> options = service.PlanAll(from.Id, to.Id);
+        if (options.Count == 0)
         {
             // 题目要求：无法匹配到公交路线时给出提示。
             Ui.Error("这两个站之间没有可以到达的公交路线。");
             return false;
         }
 
-        // 三、不同策略可能算出同一个方案，相同的合并成一个，标签写在一起。
         List<Itinerary> distinctPlans = new List<Itinerary>();
         List<string> labels = new List<string>();
-        bool[] merged = new bool[plans.Length];
-        for (int i = 0; i < plans.Length; i++)
+        for (int i = 0; i < options.Count; i++)
         {
-            if (merged[i])
-            {
-                continue;
-            }
-
-            string label = StrategyNames[i];
-            for (int j = i + 1; j < plans.Length; j++)
-            {
-                if (IsSamePlan(plans[i]!, plans[j]!))
-                {
-                    label += " / " + StrategyNames[j];
-                    merged[j] = true;
-                }
-            }
-
-            distinctPlans.Add(plans[i]!);
-            labels.Add(label);
+            distinctPlans.Add(options[i].Itinerary);
+            labels.Add(options[i].Label);
         }
 
-        // 四、先用一张表把各方案并排比较，再逐个显示详细的乘车步骤。
+        // 三、先用一张表把各方案并排比较，再逐个显示详细的乘车步骤。
         PrintComparison(distinctPlans, labels);
         for (int i = 0; i < distinctPlans.Count; i++)
         {
@@ -297,34 +264,6 @@ internal static class QueryMenu
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine("经过 [bold]" + Markup.Escape(stop.Name) + "[/] 的线路共 [bold cyan]" + count + "[/] 条：");
         AnsiConsole.Write(table);
-    }
-
-    /// <summary>
-    /// 判断两个方案是不是同一个：段数相同，每段的线路和上下车站都相同。
-    /// </summary>
-    /// <param name="a">第一个方案。</param>
-    /// <param name="b">第二个方案。</param>
-    /// <returns>相同返回 true。</returns>
-    private static bool IsSamePlan(Itinerary a, Itinerary b)
-    {
-        if (a.Segments.Count != b.Segments.Count)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < a.Segments.Count; i++)
-        {
-            RideSegment x = a.Segments[i];
-            RideSegment y = b.Segments[i];
-            if (x.Line.Id != y.Line.Id
-                || x.StopIds[0] != y.StopIds[0]
-                || x.StopIds[x.StopIds.Count - 1] != y.StopIds[y.StopIds.Count - 1])
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /// <summary>

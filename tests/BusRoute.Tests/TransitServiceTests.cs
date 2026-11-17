@@ -134,4 +134,40 @@ public sealed class TransitServiceTests : IDisposable
         Assert.Equal("仙林", _service.FindStops("仙林")[0].Name);
         Assert.Equal("仙林中心", _service.FindStops("仙林")[1].Name);
     }
+
+    [Fact]
+    public void PlanAllMergesIdenticalPlansAndKeepsLabels()
+    {
+        // 三种策略的名字都要出现在标签里：算出相同方案的策略合并到同一个标签，一个都不能丢。
+        List<PlanOption> direct = _service.PlanAll(Id("南邮仙林校区"), Id("新街口"));
+        string allLabels = "";
+        for (int i = 0; i < direct.Count; i++)
+        {
+            allLabels += direct[i].Label + " / ";
+        }
+
+        Assert.Contains("时间最短", allLabels);
+        Assert.Contains("换乘最少", allLabels);
+        Assert.Contains("站数最少", allLabels);
+        Assert.Equal("时间最短", direct[0].Label.Split(" / ")[0]);
+
+        // 每个方案都互不相同。
+        List<PlanOption> options = _service.PlanAll(Id("南邮仙林校区"), Id("南京南站"));
+        Assert.NotEmpty(options);
+        for (int i = 0; i < options.Count; i++)
+        {
+            for (int j = i + 1; j < options.Count; j++)
+            {
+                Assert.False(TransitService.IsSamePlan(options[i].Itinerary, options[j].Itinerary));
+            }
+        }
+    }
+
+    [Fact]
+    public void PlanAllReturnsEmptyWhenUnreachable()
+    {
+        int island = _db.AddStop("孤岛站", 0, 0);
+        _service.Reload();
+        Assert.Empty(_service.PlanAll(Id("南邮仙林校区"), island));
+    }
 }

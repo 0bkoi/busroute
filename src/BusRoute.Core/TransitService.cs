@@ -151,6 +151,77 @@ public class TransitService
     }
 
     /// <summary>
+    /// 三种策略各算一个方案，供用户比较和挑选。不同策略可能算出同一个方案，
+    /// 相同的合并成一个，标签写在一起。命令行界面和图形界面的路线查询都用它。
+    /// </summary>
+    /// <param name="fromStopId">起点站编号。</param>
+    /// <param name="toStopId">终点站编号。</param>
+    /// <returns>互不相同的方案，按“时间最短、换乘最少、站数最少”的顺序；到不了时返回空列表。</returns>
+    public List<PlanOption> PlanAll(int fromStopId, int toStopId)
+    {
+        Strategy[] strategies = { Strategy.ShortestTime, Strategy.FewestTransfers, Strategy.FewestStops };
+        string[] names = { "时间最短", "换乘最少", "站数最少" };
+
+        List<PlanOption> options = new List<PlanOption>();
+        for (int i = 0; i < strategies.Length; i++)
+        {
+            Itinerary? plan = Plan(fromStopId, toStopId, strategies[i]);
+            if (plan == null)
+            {
+                // 一种策略到不了，其他策略也到不了。
+                return options;
+            }
+
+            // 和前面已有的方案比较，相同就只把标签并过去。
+            bool merged = false;
+            for (int k = 0; k < options.Count; k++)
+            {
+                if (IsSamePlan(options[k].Itinerary, plan))
+                {
+                    options[k] = new PlanOption(options[k].Label + " / " + names[i], options[k].Itinerary);
+                    merged = true;
+                    break;
+                }
+            }
+
+            if (!merged)
+            {
+                options.Add(new PlanOption(names[i], plan));
+            }
+        }
+
+        return options;
+    }
+
+    /// <summary>
+    /// 判断两个方案是不是同一个：段数相同，每段的线路和上下车站都相同。
+    /// </summary>
+    /// <param name="a">第一个方案。</param>
+    /// <param name="b">第二个方案。</param>
+    /// <returns>相同返回 true。</returns>
+    public static bool IsSamePlan(Itinerary a, Itinerary b)
+    {
+        if (a.Segments.Count != b.Segments.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < a.Segments.Count; i++)
+        {
+            RideSegment x = a.Segments[i];
+            RideSegment y = b.Segments[i];
+            if (x.Line.Id != y.Line.Id
+                || x.StopIds[0] != y.StopIds[0]
+                || x.StopIds[x.StopIds.Count - 1] != y.StopIds[y.StopIds.Count - 1])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// 找出所有能直达的线路。
     /// </summary>
     /// <param name="fromStopId">起点站编号。</param>
