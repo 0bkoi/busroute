@@ -489,3 +489,6 @@ data/amap-cache/
 
 # 底图瓦片的本地缓存
 tiles/
+
+# 本地开发小工具，不进仓库
+local/
