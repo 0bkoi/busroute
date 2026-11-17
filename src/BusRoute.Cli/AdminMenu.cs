@@ -26,7 +26,7 @@ internal static class AdminMenu
             Ui.StatusPanel(service);
             string choice = Ui.Menu(
                 "请选择功能",
-                new string[] { "路线查询", "车次查询", "站点查询", "线路管理", "站点管理", "用户管理", "数据管理", "退出登录" });
+                new string[] { "路线查询", "车次查询", "站点查询", "步行设置", "线路管理", "站点管理", "用户管理", "数据管理", "退出登录" });
 
             if (choice == "退出登录")
             {

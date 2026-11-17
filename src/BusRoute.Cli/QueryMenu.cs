@@ -11,6 +11,9 @@ namespace BusRoute.Cli;
 /// </summary>
 internal static class QueryMenu
 {
+    /// <summary>步行上限（米）：换乘时、以及起点终点和车站之间，每一段最多走多远。在“步行设置”里改。</summary>
+    private static int _maxWalkMeters = PathFinder.DefaultMaxWalkMeters;
+
     /// <summary>
     /// 普通用户的主菜单。
     /// </summary>
@@ -22,7 +25,7 @@ internal static class QueryMenu
         {
             Ui.Title("普通用户：" + user.Name);
             Ui.StatusPanel(service);
-            string choice = Ui.Menu("请选择功能", new string[] { "路线查询", "车次查询", "站点查询", "退出登录" });
+            string choice = Ui.Menu("请选择功能", new string[] { "路线查询", "车次查询", "站点查询", "步行设置", "退出登录" });
 
             if (choice == "退出登录")
             {
@@ -66,6 +69,18 @@ internal static class QueryMenu
                 ShowStopDetail(service, stop);
             }
         }
+        else if (choice == "步行设置")
+        {
+            AnsiConsole.MarkupLine("换乘时、以及起点终点和车站之间，每一段最多走多少米。0 表示只能在同一个站换乘。");
+            int meters = AnsiConsole.Prompt(
+                new TextPrompt<int>("步行上限（0 到 " + TransitGraph.MaxWalkEdgeMeters + " 米）：")
+                    .DefaultValue(_maxWalkMeters)
+                    .Validate(value => value >= 0 && value <= TransitGraph.MaxWalkEdgeMeters
+                        ? ValidationResult.Success()
+                        : ValidationResult.Error("请输入 0 到 " + TransitGraph.MaxWalkEdgeMeters + " 之间的数。")));
+            _maxWalkMeters = meters;
+            Ui.Success("步行上限已设为 " + meters + " 米。");
+        }
 
         Ui.Pause();
     }
@@ -106,7 +121,7 @@ internal static class QueryMenu
         }
 
         // 二、三种策略各算一个方案，相同的已经合并。
-        List<PlanOption> options = service.PlanAll(from.Id, to.Id);
+        List<PlanOption> options = service.PlanAll(Endpoint.AtStop(from.Id), Endpoint.AtStop(to.Id), _maxWalkMeters);
         if (options.Count == 0)
         {
             // 题目要求：无法匹配到公交路线时给出提示。
@@ -126,7 +141,7 @@ internal static class QueryMenu
         PrintComparison(distinctPlans, labels);
         for (int i = 0; i < distinctPlans.Count; i++)
         {
-            PrintPlan(service, i + 1, labels[i], distinctPlans[i]);
+            PrintPlan(service, i + 1, labels[i], distinctPlans[i], from.Name, to.Name);
         }
 
         return true;
@@ -291,6 +306,7 @@ internal static class QueryMenu
         table.AddColumn(new TableColumn("预估总耗时").RightAligned());
         table.AddColumn(new TableColumn("乘车").RightAligned());
         table.AddColumn(new TableColumn("等车").RightAligned());
+        table.AddColumn(new TableColumn("步行").RightAligned());
         table.AddColumn(new TableColumn("换乘").RightAligned());
         table.AddColumn(new TableColumn("站数").RightAligned());
 
@@ -303,6 +319,7 @@ internal static class QueryMenu
                 Highlight(plan.TotalMinutes + " 分钟", plan.TotalMinutes == bestMinutes),
                 plan.RideMinutes + " 分钟",
                 plan.WaitMinutes + " 分钟",
+                plan.WalkMeters + " 米",
                 Highlight(plan.TransferCount + " 次", plan.TransferCount == bestTransfers),
                 Highlight(plan.StopCount + " 站", plan.StopCount == bestStops));
         }
@@ -323,24 +340,29 @@ internal static class QueryMenu
     }
 
     /// <summary>
-    /// 用一个带边框的面板显示一个乘车方案：每一段乘车是树的一个分支，分支下面列出途经的站点。
+    /// 用一个带边框的面板显示一个出行方案：每一段乘车、每一段步行是树的一个分支，乘车分支下面列出途经的站点。
     /// </summary>
     /// <param name="service">公交服务。</param>
     /// <param name="number">方案序号。</param>
     /// <param name="label">方案的标签，例如“时间最短”。</param>
-    /// <param name="plan">乘车方案。</param>
-    private static void PrintPlan(TransitService service, int number, string label, Itinerary plan)
+    /// <param name="plan">出行方案。</param>
+    /// <param name="fromName">起点站名。</param>
+    /// <param name="toName">终点站名。</param>
+    private static void PrintPlan(TransitService service, int number, string label, Itinerary plan, string fromName, string toName)
     {
-        string from = Markup.Escape(service.GetStopName(plan.Segments[0].StopIds[0]));
-        RideSegment lastSegment = plan.Segments[plan.Segments.Count - 1];
-        string to = Markup.Escape(service.GetStopName(lastSegment.StopIds[lastSegment.StopIds.Count - 1]));
-
-        Tree tree = new Tree("[green]●[/] 从 [bold]" + from + "[/] 出发");
+        Tree tree = new Tree("[green]●[/] 从 [bold]" + Markup.Escape(fromName) + "[/] 出发");
 
         for (int i = 0; i < plan.Segments.Count; i++)
         {
             RideSegment segment = plan.Segments[i];
             string boardAt = Markup.Escape(service.GetStopName(segment.StopIds[0]));
+
+            // 上车前要走一段：走到上车站。
+            if (segment.WalkMetersBefore > 0)
+            {
+                tree.AddNode(WalkText(segment.WalkMetersBefore, segment.WalkMinutesBefore) + "到 [bold]" + boardAt + "[/]");
+            }
+
             string action = i == 0 ? "乘坐" : "[yellow]在 " + boardAt + " 换乘[/]";
 
             // 题目要求：提示首末班车时间。
@@ -351,7 +373,13 @@ internal static class QueryMenu
             node.AddNode("[grey]" + Ui.JoinStopNames(service, segment.StopIds) + "[/]");
         }
 
-        tree.AddNode("[red]●[/] 到达 [bold]" + to + "[/]");
+        // 最后下车后还要走一段。
+        if (plan.FinalWalkMeters > 0)
+        {
+            tree.AddNode(WalkText(plan.FinalWalkMeters, plan.FinalWalkMinutes) + "到终点");
+        }
+
+        tree.AddNode("[red]●[/] 到达 [bold]" + Markup.Escape(toName) + "[/]");
 
         Panel panel = new Panel(tree);
         panel.Header = new PanelHeader(
@@ -359,5 +387,16 @@ internal static class QueryMenu
         panel.Border = BoxBorder.Rounded;
         panel.Expand = true;
         AnsiConsole.Write(panel);
+    }
+
+    /// <summary>
+    /// 一段步行的说明文字，例如“步行约 390 米（5 分钟）”。
+    /// </summary>
+    /// <param name="meters">米数。</param>
+    /// <param name="minutes">分钟数。</param>
+    /// <returns>带颜色标记的文字，末尾有一个空格。</returns>
+    private static string WalkText(int meters, int minutes)
+    {
+        return "[blue]步行约 " + meters + " 米（" + minutes + " 分钟）[/] ";
     }
 }
