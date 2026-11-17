@@ -14,6 +14,7 @@ using Avalonia.Rendering;
 
 using AvaloniaKit.Diagnostics;
 using AvaloniaKit.Effects;
+using AvaloniaKit.Floating;
 using AvaloniaKit.Map;
 
 using BusRoute.Core;
@@ -63,9 +64,12 @@ public class MapView : Control
     public static readonly StyledProperty<Rect> PanelAreaProperty =
         AvaloniaProperty.Register<MapView, Rect>(nameof(PanelArea));
 
-    /// <summary>右上角显示设置面板占的区域，地图也在它后面画毛玻璃。</summary>
-    public static readonly StyledProperty<Rect> SettingsAreaProperty =
-        AvaloniaProperty.Register<MapView, Rect>(nameof(SettingsArea));
+    /// <summary>
+    /// 浮在地图上的其他玻璃面板（右上角的按钮条、可以拖动的小窗口）各占的区域。
+    /// 地图在它们后面画毛玻璃，对准路线时也避开它们。
+    /// </summary>
+    public static readonly StyledProperty<IReadOnlyList<Rect>> GlassAreasProperty =
+        AvaloniaProperty.Register<MapView, IReadOnlyList<Rect>>(nameof(GlassAreas), Array.Empty<Rect>());
 
     /// <summary>显示设置。由界面绑定传进来，里面的值一变地图就重画。</summary>
     public static readonly StyledProperty<DisplaySettings> SettingsProperty =
@@ -222,7 +226,7 @@ public class MapView : Control
             FocusStopProperty,
             HoveredLineProperty,
             PanelAreaProperty,
-            SettingsAreaProperty,
+            GlassAreasProperty,
             SettingsProperty);
     }
 
@@ -295,11 +299,11 @@ public class MapView : Control
         set { SetValue(PanelAreaProperty, value); }
     }
 
-    /// <summary>右上角显示设置面板占的区域。</summary>
-    public Rect SettingsArea
+    /// <summary>浮在地图上的其他玻璃面板各占的区域。</summary>
+    public IReadOnlyList<Rect> GlassAreas
     {
-        get { return GetValue(SettingsAreaProperty); }
-        set { SetValue(SettingsAreaProperty, value); }
+        get { return GetValue(GlassAreasProperty); }
+        set { SetValue(GlassAreasProperty, value); }
     }
 
     /// <summary>显示设置。</summary>
@@ -887,18 +891,20 @@ public class MapView : Control
     // ------------------------------------------------------------ 视野和动画
 
     /// <summary>
-    /// 地图上没被查询面板挡住、适合放路线的那块区域。
-    /// 左边让开查询面板；站名写在圆点右边，所以右边也多留一些。
+    /// 地图上没被面板挡住、适合放路线的那块区域：避开左边的查询面板和浮在上面的其他面板（按它们现在的位置）。
+    /// 站名写在圆点右边，所以右边多留一些。
     /// </summary>
     /// <returns>屏幕上的一块矩形。</returns>
     private Rect UsableArea()
     {
-        const double padding = 70;
-        const double rightPadding = 220;
-        double left = PanelArea.Right + padding;
-        double width = Math.Max(Bounds.Width - left - rightPadding, 100);
-        double height = Math.Max(Bounds.Height - 2 * padding, 100);
-        return new Rect(left, (Bounds.Height - height) / 2, width, height);
+        // 整个地图四周留一圈空（右边多留给站名），再避开各个面板，面板外面也多留一点空。
+        const double padding = 60;
+        const double labelRoom = 100;
+        Rect area = new Rect(Bounds.Size).Deflate(new Thickness(padding, padding, padding + labelRoom, padding));
+        IEnumerable<Rect> obstacles = GlassAreas.Prepend(PanelArea)
+            .Where(obstacle => obstacle.Width > 0 && obstacle.Height > 0)
+            .Select(obstacle => obstacle.Inflate(padding / 2));
+        return FloatingHost.LargestFreeArea(area, obstacles);
     }
 
     /// <summary>
@@ -1313,7 +1319,10 @@ public class MapView : Control
         float blur = (float)Settings.GlassBlur;
         float saturation = (float)Settings.GlassSaturation;
         context.Custom(new BackdropBlur(all, PanelArea, PanelCornerRadius, blur, saturation));
-        context.Custom(new BackdropBlur(all, SettingsArea, PanelCornerRadius, blur, saturation));
+        foreach (Rect area in GlassAreas)
+        {
+            context.Custom(new BackdropBlur(all, area, PanelCornerRadius, blur, saturation));
+        }
     }
 
     /// <summary>

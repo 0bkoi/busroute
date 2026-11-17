@@ -158,11 +158,11 @@ public partial class MainViewModel : ViewModelBase
         get { return IsStopTab ? StopDetail : null; }
     }
 
-    /// <summary>右上角的显示设置面板是否展开。</summary>
+    /// <summary>“显示设置”小窗口是否打开。</summary>
     [ObservableProperty]
     public partial bool IsSettingsOpen { get; set; }
 
-    /// <summary>右上角的规划设置面板是否展开。和显示设置面板同时只开一个。</summary>
+    /// <summary>“规划设置”小窗口是否打开。可以和显示设置同时开。</summary>
     [ObservableProperty]
     public partial bool IsQuerySettingsOpen { get; set; }
 
@@ -203,30 +203,6 @@ public partial class MainViewModel : ViewModelBase
         if (Plans.Count > 0 || Message.Length > 0)
         {
             SearchIfReady();
-        }
-    }
-
-    /// <summary>
-    /// 显示设置面板打开时，关掉规划设置面板。
-    /// </summary>
-    /// <param name="value">新的值。</param>
-    partial void OnIsSettingsOpenChanged(bool value)
-    {
-        if (value)
-        {
-            IsQuerySettingsOpen = false;
-        }
-    }
-
-    /// <summary>
-    /// 规划设置面板打开时，关掉显示设置面板。
-    /// </summary>
-    /// <param name="value">新的值。</param>
-    partial void OnIsQuerySettingsOpenChanged(bool value)
-    {
-        if (value)
-        {
-            IsSettingsOpen = false;
         }
     }
 

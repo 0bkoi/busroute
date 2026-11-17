@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -36,13 +37,15 @@ public partial class MainWindow : Window
                 Map.PanelArea = SidePanel.Bounds;
             }
         };
-        SettingsPanel.PropertyChanged += (sender, change) =>
+        // 右上角的按钮条和可以拖动的小窗口也一样：位置或大小一变，告诉地图。
+        Toolbar.PropertyChanged += (sender, change) =>
         {
             if (change.Property == BoundsProperty)
             {
-                Map.SettingsArea = SettingsPanel.Bounds;
+                UpdateGlassAreas();
             }
         };
+        Floating.AreasChanged += areas => UpdateGlassAreas();
 
         // 面板上有东西在变（鼠标移过按钮、打字、滚动……）时，让地图整个重画一小段时间，
         // 毛玻璃才不会出现一块一块的。原因见 MapView.KeepFresh 的说明。
@@ -76,6 +79,14 @@ public partial class MainWindow : Window
                 viewModel.ShowStopCommand.Execute(stopId);
             }
         };
+    }
+
+    /// <summary>
+    /// 把右上角按钮条和各个小窗口占的地方告诉地图。
+    /// </summary>
+    private void UpdateGlassAreas()
+    {
+        Map.GlassAreas = Floating.Areas.Prepend(Toolbar.Bounds).ToList();
     }
 
     /// <summary>

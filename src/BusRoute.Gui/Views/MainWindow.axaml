@@ -3,6 +3,7 @@
         xmlns:vm="using:BusRoute.Gui.ViewModels"
         xmlns:views="using:BusRoute.Gui.Views"
         xmlns:kit="using:AvaloniaKit.Settings"
+        xmlns:floating="using:AvaloniaKit.Floating"
         x:Class="BusRoute.Gui.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/avalonia-logo.ico"
@@ -184,6 +185,27 @@
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Foreground" Value="#9AA5BD" />
         </Style>
+        <!-- 小窗口的标题栏：标题和关闭按钮。 -->
+        <Style Selector="DockPanel.titlebar">
+            <Setter Property="Margin" Value="16,10,8,6" />
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#E6ECF8" />
+        </Style>
+        <Style Selector="Button.close">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#9AA5BD" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.close:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#26FFFFFF" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+        </Style>
         <Style Selector="TextBlock.setting">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="#C5CEE0" />
@@ -211,38 +233,24 @@
                        HorizontalAlignment="Right" />
         </StackPanel>
 
-        <!-- ============ 右上角：规划设置、显示设置 ============ -->
-        <!-- 平时只有标题一行，点一下展开对应的设置（同时只开一个）。
-             规划设置会改变查询结果；显示设置只影响画面。
-             设置项不是在这里一个个写的：SettingsPanel（AvaloniaKit）按设置类属性上的 [Setting] 标注自动生成。 -->
-        <Border x:Name="SettingsPanel" Classes="glass" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16">
+        <!-- ============ 右上角：打开规划设置、显示设置的按钮 ============ -->
+        <!-- 点一下打开对应的小窗口（见最下面），再点一下关上。两个可以同时开。 -->
+        <Border x:Name="Toolbar" Classes="glass" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16">
             <Panel>
                 <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
-                <StackPanel Margin="12,8">
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
-                        <ToggleButton Classes="flat" IsChecked="{Binding IsQuerySettingsOpen}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="规划设置" FontSize="13" />
-                                <TextBlock Classes="arrow" Text="▸" FontSize="12" Foreground="#9AA5BD" />
-                            </StackPanel>
-                        </ToggleButton>
-                        <ToggleButton Classes="flat" IsChecked="{Binding IsSettingsOpen}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="显示设置" FontSize="13" />
-                                <TextBlock Classes="arrow" Text="▸" FontSize="12" Foreground="#9AA5BD" />
-                            </StackPanel>
-                        </ToggleButton>
-                    </StackPanel>
-
-                    <!-- 内容多，窗口矮时可以滚动。 -->
-                    <ScrollViewer Classes="page" MaxHeight="{Binding $parent[Window].Bounds.Height, Converter={x:Static views:Converters.MinusPanelMargin}}"
-                                  IsVisible="{Binding IsQuerySettingsOpen}">
-                        <kit:SettingsPanel Width="300" Margin="4,4,8,4" Source="{Binding Query}" />
-                    </ScrollViewer>
-                    <ScrollViewer Classes="page" MaxHeight="{Binding $parent[Window].Bounds.Height, Converter={x:Static views:Converters.MinusPanelMargin}}"
-                                  IsVisible="{Binding IsSettingsOpen}">
-                        <kit:SettingsPanel Width="300" Margin="4,4,8,4" Source="{Binding Settings}" />
-                    </ScrollViewer>
+                <StackPanel Orientation="Horizontal" Margin="12,8" Spacing="10">
+                    <ToggleButton Classes="flat" IsChecked="{Binding IsQuerySettingsOpen}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="规划设置" FontSize="13" />
+                            <TextBlock Classes="arrow" Text="▸" FontSize="12" Foreground="#9AA5BD" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <ToggleButton Classes="flat" IsChecked="{Binding IsSettingsOpen}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="显示设置" FontSize="13" />
+                            <TextBlock Classes="arrow" Text="▸" FontSize="12" Foreground="#9AA5BD" />
+                        </StackPanel>
+                    </ToggleButton>
                 </StackPanel>
             </Panel>
         </Border>
@@ -585,5 +593,35 @@
                 </DockPanel>
             </Panel>
         </Border>
+
+        <!-- ============ 浮在最上面、可以拖动的小窗口 ============ -->
+        <!-- 按住标题栏拖动，✕ 关闭；拖不出窗口。空白的地方不挡鼠标，地图照样能拖。
+             小窗口的位置和大小由 MainWindow.axaml.cs 告诉地图：地图在它们后面画毛玻璃，对准路线时避开它们。
+             设置项不是在这里一个个写的：SettingsPanel（AvaloniaKit）按设置类属性上的 [Setting] 标注自动生成。 -->
+        <floating:FloatingHost x:Name="Floating">
+            <!-- 规划设置会改变查询结果。 -->
+            <floating:FloatingWindow Title="规划设置" Classes="glass"
+                                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
+                                     IsVisible="{Binding IsQuerySettingsOpen, Mode=TwoWay}">
+                <floating:FloatingWindow.Underlay>
+                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                </floating:FloatingWindow.Underlay>
+                <ScrollViewer Classes="page">
+                    <kit:SettingsPanel Width="300" Margin="16,0,16,12" Source="{Binding Query}" />
+                </ScrollViewer>
+            </floating:FloatingWindow>
+
+            <!-- 显示设置只影响画面。 -->
+            <floating:FloatingWindow Title="显示设置" Classes="glass"
+                                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
+                                     IsVisible="{Binding IsSettingsOpen, Mode=TwoWay}">
+                <floating:FloatingWindow.Underlay>
+                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                </floating:FloatingWindow.Underlay>
+                <ScrollViewer Classes="page">
+                    <kit:SettingsPanel Width="300" Margin="16,0,16,12" Source="{Binding Settings}" />
+                </ScrollViewer>
+            </floating:FloatingWindow>
+        </floating:FloatingHost>
     </Panel>
 </Window>
