@@ -22,6 +22,9 @@ public class TransitService
     /// <summary>内存中的所有线路。</summary>
     private Line[] _lines = new Line[0];
 
+    /// <summary>地铁站：有地铁线路经过的站点编号。</summary>
+    private HashSet<int> _metroStations = new HashSet<int>();
+
     /// <summary>站点编号到站点对象的映射，用来由编号查站名。</summary>
     private Dictionary<int, Stop> _stopById = new Dictionary<int, Stop>();
 
@@ -73,7 +76,26 @@ public class TransitService
             _stopById[_stops[i].Id] = _stops[i];
         }
 
+        _metroStations = new HashSet<int>();
+        for (int i = 0; i < _lines.Length; i++)
+        {
+            if (_lines[i].Mode == TransitMode.Metro)
+            {
+                _metroStations.UnionWith(_lines[i].StopIds);
+            }
+        }
+
         _graph = new TransitGraph(_lines, _timeSource, _stops);
+    }
+
+    /// <summary>
+    /// 判断一个站是不是地铁站（有地铁线路经过）。
+    /// </summary>
+    /// <param name="stopId">站点编号。</param>
+    /// <returns>是地铁站返回 true。</returns>
+    public bool IsMetroStation(int stopId)
+    {
+        return _metroStations.Contains(stopId);
     }
 
     /// <summary>
@@ -102,7 +124,9 @@ public class TransitService
     }
 
     /// <summary>
-    /// 按关键字模糊查找站点，匹配得越好排得越靠前。匹配和排序的规则见 <see cref="NameSearch"/>。
+    /// 按关键字模糊查找站点，匹配得越好排得越靠前。匹配和排序的规则见 <see cref="NameSearch"/>；
+    /// 排好以后再把地铁站挪到最前面（地铁站之间、公交站之间的先后不变），
+    /// 否则搜“新街口”时，地铁站会排在“新街口东”“新街口北”这些名字更短的公交站后面。
     /// </summary>
     /// <param name="keyword">关键字，例如“南邮”。</param>
     /// <returns>匹配的站点列表，按匹配程度从好到差排列。</returns>
@@ -122,7 +146,8 @@ public class TransitService
             result.Add(_stops[found[i]]);
         }
 
-        return result;
+        // OrderBy 是稳定排序：只按“是不是地铁站”分前后，同一类里保持原来的顺序。
+        return result.OrderBy(stop => IsMetroStation(stop.Id) ? 0 : 1).ToList();
     }
 
     /// <summary>

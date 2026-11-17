@@ -19,6 +19,11 @@ namespace AvaloniaKit.Map;
 /// <para>
 /// 折线用世界坐标给出，和 <see cref="MapCamera"/> 的换算配套：屏幕 = 世界 × 比例 + 偏移。
 /// </para>
+/// <para>
+/// 一层里可以有两种线：普通的线用整层的颜色和线宽（<see cref="Color"/>、<see cref="Width"/>）；
+/// 自带颜色的“强调线”（比如地铁的官方颜色）用 <see cref="AccentWidth"/>、<see cref="AccentOpacity"/>，画在普通线上面。
+/// 合在一层里，每帧只贴一张图。
+/// </para>
 /// </summary>
 public sealed class PolylineLayer
 {
@@ -28,8 +33,11 @@ public sealed class PolylineLayer
     /// <summary>后台画好一张新图后调用，一般是让控件重画。</summary>
     private readonly Action _onReady;
 
-    /// <summary>所有折线合成的一条路径（世界坐标）。</summary>
-    private SKPath? _path;
+    /// <summary>
+    /// 要画的路径（世界坐标），同一种颜色的折线合成一条。
+    /// 颜色为 null 的那一组用整层的颜色 <see cref="Color"/>。
+    /// </summary>
+    private List<(SKPath Path, Color? Color)>? _groups;
 
     /// <summary>内容或样式每改一次加 1，用来判断缓存图是不是过时了。</summary>
     private int _version;
@@ -39,6 +47,12 @@ public sealed class PolylineLayer
 
     /// <summary>线宽（像素）。</summary>
     private double _width = 1;
+
+    /// <summary>强调线的线宽（像素）。</summary>
+    private double _accentWidth = 3;
+
+    /// <summary>强调线的不透明度，0 到 1。</summary>
+    private double _accentOpacity = 1;
 
     /// <summary>当前用的缓存图；还没画好时为 null。</summary>
     private Snapshot? _current;
@@ -58,7 +72,7 @@ public sealed class PolylineLayer
         _onReady = onReady;
     }
 
-    /// <summary>线的颜色。改了以后会重画缓存图。</summary>
+    /// <summary>普通线的颜色（不透明度也算在颜色里）。改了以后会重画缓存图。</summary>
     public Color Color
     {
         get { return _color; }
@@ -72,7 +86,7 @@ public sealed class PolylineLayer
         }
     }
 
-    /// <summary>线宽（像素）。改了以后会重画缓存图。</summary>
+    /// <summary>普通线的线宽（像素）。改了以后会重画缓存图。</summary>
     public double Width
     {
         get { return _width; }
@@ -81,6 +95,34 @@ public sealed class PolylineLayer
             if (_width != value)
             {
                 _width = value;
+                _version++;
+            }
+        }
+    }
+
+    /// <summary>强调线（自带颜色的线）的线宽（像素）。改了以后会重画缓存图。</summary>
+    public double AccentWidth
+    {
+        get { return _accentWidth; }
+        set
+        {
+            if (_accentWidth != value)
+            {
+                _accentWidth = value;
+                _version++;
+            }
+        }
+    }
+
+    /// <summary>强调线的不透明度，0 到 1；0 表示不画。改了以后会重画缓存图。</summary>
+    public double AccentOpacity
+    {
+        get { return _accentOpacity; }
+        set
+        {
+            if (_accentOpacity != value)
+            {
+                _accentOpacity = value;
                 _version++;
             }
         }
@@ -95,21 +137,62 @@ public sealed class PolylineLayer
         SKPath path = new SKPath();
         foreach (IReadOnlyList<Point> line in lines)
         {
-            if (line.Count < 2)
-            {
-                continue;
-            }
-
-            path.MoveTo((float)line[0].X, (float)line[0].Y);
-            for (int i = 1; i < line.Count; i++)
-            {
-                path.LineTo((float)line[i].X, (float)line[i].Y);
-            }
+            AddLine(path, line);
         }
 
         // 旧路径可能正被后台线程用着，不在这里释放，交给垃圾回收。
-        _path = path;
+        _groups = new List<(SKPath Path, Color? Color)> { (path, null) };
         _version++;
+    }
+
+    /// <summary>
+    /// 设置要画的折线，有的自带颜色。颜色为 null 的是普通线；有颜色的是强调线，画在普通线上面。
+    /// </summary>
+    /// <param name="lines">每条折线的点（世界坐标）和颜色，少于两个点的会被跳过。</param>
+    public void SetLines(IEnumerable<(IReadOnlyList<Point> Points, Color? Color)> lines)
+    {
+        // 同一种颜色的折线合成一条路径，画的时候每种颜色只描一次。普通线放在第一组，最先画。
+        SKPath plain = new SKPath();
+        Dictionary<Color, SKPath> accents = new Dictionary<Color, SKPath>();
+        foreach ((IReadOnlyList<Point> points, Color? color) in lines)
+        {
+            if (color is not Color accent)
+            {
+                AddLine(plain, points);
+                continue;
+            }
+
+            if (!accents.TryGetValue(accent, out SKPath? path))
+            {
+                path = new SKPath();
+                accents[accent] = path;
+            }
+
+            AddLine(path, points);
+        }
+
+        _groups = new List<(SKPath Path, Color? Color)> { (plain, null) };
+        _groups.AddRange(accents.Select(entry => (entry.Value, (Color?)entry.Key)));
+        _version++;
+    }
+
+    /// <summary>
+    /// 把一条折线加进路径。
+    /// </summary>
+    /// <param name="path">路径。</param>
+    /// <param name="line">折线的点（世界坐标），少于两个点时跳过。</param>
+    private static void AddLine(SKPath path, IReadOnlyList<Point> line)
+    {
+        if (line.Count < 2)
+        {
+            return;
+        }
+
+        path.MoveTo((float)line[0].X, (float)line[0].Y);
+        for (int i = 1; i < line.Count; i++)
+        {
+            path.LineTo((float)line[i].X, (float)line[i].Y);
+        }
     }
 
     /// <summary>
@@ -123,7 +206,7 @@ public sealed class PolylineLayer
     /// <param name="renderScaling">屏幕的缩放倍数（高分屏是 1.5、2 等），缓存图按实际像素画才清楚。</param>
     public void Draw(DrawingContext context, Size size, double scale, Point offset, double opacity, double renderScaling)
     {
-        if (_path == null || size.Width <= 0 || size.Height <= 0)
+        if (_groups == null || size.Width <= 0 || size.Height <= 0)
         {
             return;
         }
@@ -149,18 +232,32 @@ public sealed class PolylineLayer
     /// <param name="renderScaling">屏幕的缩放倍数。</param>
     private void StartRender(Size size, double scale, Point offset, double renderScaling)
     {
-        if (_rendering || _path == null)
+        if (_rendering || _groups == null)
         {
             return;
         }
 
         _rendering = true;
 
-        // 后台线程不能碰界面线程上会变的东西，所以把要用的值都先取出来。
-        SKPath path = _path;
+        // 后台线程不能碰界面线程上会变的东西，所以把要用的值（每组的颜色和线宽）都先取出来。
+        List<(SKPath Path, SKColor Color, float Width)> groups = new List<(SKPath Path, SKColor Color, float Width)>();
+        foreach ((SKPath path, Color? color) in _groups)
+        {
+            if (color is Color accent)
+            {
+                byte alpha = (byte)(accent.A * Math.Clamp(_accentOpacity, 0, 1));
+                if (alpha > 0)
+                {
+                    groups.Add((path, new SKColor(accent.R, accent.G, accent.B, alpha), (float)(_accentWidth * renderScaling)));
+                }
+            }
+            else
+            {
+                groups.Add((path, new SKColor(_color.R, _color.G, _color.B, _color.A), (float)(_width * renderScaling)));
+            }
+        }
+
         int version = _version;
-        SKColor color = new SKColor(_color.R, _color.G, _color.B, _color.A);
-        float width = (float)(_width * renderScaling);
 
         // 缓存图覆盖的范围（屏幕坐标）：画面四周各多出 Margin。
         Rect area = new Rect(
@@ -171,7 +268,7 @@ public sealed class PolylineLayer
             SKImage? image = null;
             try
             {
-                image = Render(path, color, width, area, scale, offset, renderScaling);
+                image = Render(groups, area, scale, offset, renderScaling);
             }
             finally
             {
@@ -193,18 +290,16 @@ public sealed class PolylineLayer
     }
 
     /// <summary>
-    /// 把路径画成一张图（在后台线程里调用）。
+    /// 把路径画成一张图（在后台线程里调用）。每组（每种颜色）描一次。
     /// </summary>
-    /// <param name="path">路径（世界坐标）。</param>
-    /// <param name="color">线的颜色。</param>
-    /// <param name="width">线宽（实际像素）。</param>
+    /// <param name="groups">各组的路径（世界坐标）、颜色和线宽（实际像素）。</param>
     /// <param name="area">图覆盖的屏幕范围。</param>
     /// <param name="scale">比例。</param>
     /// <param name="offset">偏移。</param>
     /// <param name="renderScaling">屏幕的缩放倍数。</param>
     /// <returns>画好的图。</returns>
     private static SKImage Render(
-        SKPath path, SKColor color, float width, Rect area, double scale, Point offset, double renderScaling)
+        List<(SKPath Path, SKColor Color, float Width)> groups, Rect area, double scale, Point offset, double renderScaling)
     {
         int pixelWidth = Math.Max((int)Math.Ceiling(area.Width * renderScaling), 1);
         int pixelHeight = Math.Max((int)Math.Ceiling(area.Height * renderScaling), 1);
@@ -217,21 +312,25 @@ public sealed class PolylineLayer
             (float)(scale * renderScaling),
             (float)((offset.X - area.X) * renderScaling),
             (float)((offset.Y - area.Y) * renderScaling));
-        using SKPath pixels = new SKPath(path);
-        pixels.Transform(matrix);
-
         using SKSurface surface = SKSurface.Create(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
         SKCanvas canvas = surface.Canvas;
         canvas.Clear(SKColors.Transparent);
-        using SKPaint paint = new SKPaint
+        foreach ((SKPath path, SKColor color, float width) in groups)
         {
-            Color = color,
-            StrokeWidth = width,
-            Style = SKPaintStyle.Stroke,
-            IsAntialias = true,
-            StrokeJoin = SKStrokeJoin.Round,
-        };
-        canvas.DrawPath(pixels, paint);
+            using SKPath pixels = new SKPath(path);
+            pixels.Transform(matrix);
+            using SKPaint paint = new SKPaint
+            {
+                Color = color,
+                StrokeWidth = width,
+                Style = SKPaintStyle.Stroke,
+                IsAntialias = true,
+                StrokeJoin = SKStrokeJoin.Round,
+                StrokeCap = SKStrokeCap.Round,
+            };
+            canvas.DrawPath(pixels, paint);
+        }
+
         return surface.Snapshot();
     }
 

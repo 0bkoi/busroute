@@ -128,11 +128,10 @@ public class MapView : Control
     /// <summary>全部线路。点很多，由图层画成缓存图。</summary>
     private readonly PolylineLayer _network;
 
+
     /// <summary>每个有位置的站点的世界坐标，按站点编号查。</summary>
     private Dictionary<int, Point> _stopPositions = new Dictionary<int, Point>();
 
-    /// <summary>地铁线路的形状和官方颜色。地铁只有几十条，不进线网缓存，每一帧直接画在线网上面。</summary>
-    private List<(IReadOnlyList<Point> Shape, Color Color)> _metroShapes = new List<(IReadOnlyList<Point> Shape, Color Color)>();
 
     /// <summary>地铁站（有地铁线路经过的站点编号）。地图上画成白色圆环。</summary>
     private HashSet<int> _metroStops = new HashSet<int>();
@@ -439,19 +438,19 @@ public class MapView : Control
         }
 
         // 公交进线网缓存；地铁单独记下，按官方颜色画。
-        List<IReadOnlyList<Point>> lines = new List<IReadOnlyList<Point>>();
-        _metroShapes = new List<(IReadOnlyList<Point> Shape, Color Color)>();
+        // 公交是普通线（颜色由图层统一定）；地铁带官方颜色，是强调线，画得更粗、在公交上面。
+        List<(IReadOnlyList<Point> Points, Color? Color)> lines = new List<(IReadOnlyList<Point> Points, Color? Color)>();
         _metroStops = new HashSet<int>();
         foreach (Line line in Service.Lines)
         {
             if (line.Mode == TransitMode.Metro)
             {
-                _metroShapes.Add((LineShape(line), LineColors.Of(line, 0)));
+                lines.Add((LineShape(line), LineColors.Of(line, 0)));
                 _metroStops.UnionWith(line.StopIds);
             }
             else
             {
-                lines.Add(LineShape(line));
+                lines.Add((LineShape(line), null));
             }
         }
 
@@ -1129,13 +1128,16 @@ public class MapView : Control
             }
         }
 
-        // 全部线路。有突出显示的内容时画暗一些。
-        _network.Color = _shapes.Count == 0 ? NetworkColor : DimNetworkColor;
+        // 全部线路：公交和地铁在同一个缓存图层里，每帧只贴一张图。
+        // 有突出显示的内容时都画淡一些。“明显程度”只管公交，乘进公交线的颜色里；地铁由“显示地铁”单独控制。
+        Color network = _shapes.Count == 0 ? NetworkColor : DimNetworkColor;
+        _network.Color = Color.FromArgb((byte)(network.A * Math.Clamp(Settings.NetworkOpacity, 0, 1)), network.R, network.G, network.B);
         _network.Width = Settings.NetworkWidth;
+        _network.AccentWidth = Settings.MetroWidth;
+        _network.AccentOpacity = !Settings.ShowMetro ? 0 : _shapes.Count == 0 ? 0.95 : 0.35;
         double renderScaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
-        _network.Draw(context, Bounds.Size, _camera.Scale, _camera.Offset, Settings.NetworkOpacity, renderScaling);
+        _network.Draw(context, Bounds.Size, _camera.Scale, _camera.Offset, 1, renderScaling);
 
-        DrawMetro(context);
         DrawStops(context);
 
         double reveal = RevealProgress();
@@ -1157,42 +1159,6 @@ public class MapView : Control
         float saturation = (float)Settings.GlassSaturation;
         context.Custom(new BackdropBlur(all, PanelArea, PanelCornerRadius, blur, saturation));
         context.Custom(new BackdropBlur(all, SettingsArea, PanelCornerRadius, blur, saturation));
-    }
-
-    /// <summary>
-    /// 画地铁线路：官方颜色，比公交线网粗。有突出显示的内容时画淡一些。
-    /// </summary>
-    /// <param name="context">画图工具。</param>
-    private void DrawMetro(DrawingContext context)
-    {
-        if (!Settings.ShowMetro)
-        {
-            return;
-        }
-
-        double opacity = _shapes.Count == 0 ? 0.95 : 0.35;
-        foreach ((IReadOnlyList<Point> shape, Color color) in _metroShapes)
-        {
-            if (shape.Count < 2)
-            {
-                continue;
-            }
-
-            StreamGeometry geometry = new StreamGeometry();
-            using (StreamGeometryContext figure = geometry.Open())
-            {
-                figure.BeginFigure(ToScreen(shape[0]), false);
-                for (int i = 1; i < shape.Count; i++)
-                {
-                    figure.LineTo(ToScreen(shape[i]));
-                }
-
-                figure.EndFigure(false);
-            }
-
-            Pen pen = new Pen(new SolidColorBrush(color, opacity), Settings.MetroWidth, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
-            context.DrawGeometry(null, pen, geometry);
-        }
     }
 
     /// <summary>
