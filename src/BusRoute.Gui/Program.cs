@@ -25,6 +25,14 @@ sealed class Program
             .WithInterFont()
             .LogToTrace();
 
+        if (OperatingSystem.IsLinux())
+        {
+            // 4K 下，带四周余量的一张地图缓存图约 71 MiB，超过 Avalonia 默认的约 28 MiB。
+            // 给线网、搜索范围和底图瓦片留出显存缓存，避免拖动时反复上传同一批图。
+            // 这是缓存上限，Skia 按实际使用量分配，软件渲染时不使用它。
+            builder.With(new SkiaOptions { MaxGpuResourceSizeBytes = 256L * 1024 * 1024 });
+        }
+
         // BUSROUTE_RENDER=wayland：在 Wayland 桌面上直接用框架的 Wayland 后端（12.1 起有，还是实验性的），
         // 不经过 XWayland；用不了时自动退回 X11。
         if (OperatingSystem.IsLinux() && RenderChoice() == "wayland")
