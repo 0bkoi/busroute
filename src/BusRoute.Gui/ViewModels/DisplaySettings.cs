@@ -1,3 +1,7 @@
+using System.Text.Json.Serialization;
+
+using Avalonia.Media;
+
 using AvaloniaKit.Settings;
 
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -128,22 +132,64 @@ public partial class DisplaySettings : ViewModelBase
     [Setting("搜索过程", "播完后保留", Min = 0, Max = 1, Format = "0%", EnabledBy = nameof(ShowSearch), Tip = "路线画出来以后，搜到过的范围还留多明显；拉到最左就不留")]
     public partial double SearchRemain { get; set; } = 0.35;
 
+    // ---------------- 路线动画
+
+    /// <summary>搜索过程放完以后，路线从终点往回画到起点（算法沿“前一个节点”倒推路径的过程），而不是从起点画到终点。</summary>
+    [ObservableProperty]
+    [Setting("路线动画", "从终点回溯", EnabledBy = nameof(ShowSearch), Tip = "搜到终点后停一下，再沿路线从终点画回起点：算法就是这样倒推出路径的")]
+    public partial bool ShowBacktrack { get; set; }
+
+    /// <summary>从终点回溯画完整条路线用多少秒（一倍速时）。</summary>
+    [ObservableProperty]
+    [Setting("路线动画", "回溯时长", Min = 1, Max = 5, Step = 0.5, Format = "0.0", Unit = "秒", EnabledBy = nameof(ShowBacktrack))]
+    public partial double BacktrackSeconds { get; set; } = 2.5;
+
+    /// <summary>起点、换乘站、终点的标记是不是等线画到那里才出现。关着时一直显示。</summary>
+    [ObservableProperty]
+    [Setting("路线动画", "站点标记随线出现", Tip = "关着时起点、换乘站、终点一直显示；打开后线画到哪一站，那一站才出现并闪一下")]
+    public partial bool MarkersFollowLine { get; set; }
+
+    /// <summary>画线时左边的时间轴跟着标亮正在画的那一段乘车。</summary>
+    [ObservableProperty]
+    [Setting("路线动画", "时间轴跟着标亮", Tip = "线画到哪一段，左边时间轴上那一段就亮起来")]
+    public partial bool TimelineFollow { get; set; }
+
     // ---------------- 面板
+
+    /// <summary>面板的默认底色。</summary>
+    private const string DefaultPanelTint = "#182133";
+
+    /// <summary>面板底色，例如 #182133。不透明度由 <see cref="PanelOpacity"/> 单独设置。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PanelTintBrush))]
+    [Setting("面板", "底色", Tip = "输入 #RRGGBB 颜色，例如 #182133；离开输入框后生效")]
+    public partial string PanelTint { get; set; } = DefaultPanelTint;
+
+    /// <summary>面板底色的画刷。遇到无效的颜色时用默认底色。</summary>
+    [JsonIgnore]
+    public IBrush PanelTintBrush
+    {
+        get
+        {
+            Color color = PanelTint != null && Color.TryParse(PanelTint, out Color parsed) ? parsed : Color.Parse(DefaultPanelTint);
+            return new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B));
+        }
+    }
 
     /// <summary>面板底色的不透明度，0 到 1。越小越透，越大字越清楚。</summary>
     [ObservableProperty]
-    [Setting("面板", "底色深浅", Min = 0.1, Max = 1, Format = "0%", Tip = "越往左越透，越往右字越清楚")]
-    public partial double PanelOpacity { get; set; } = 0.55;
+    [Setting("面板", "底色不透明度", Min = 0.1, Max = 1, Format = "0%", Tip = "越往左越透，越往右字越清楚")]
+    public partial double PanelOpacity { get; set; } = 0.1;
 
     /// <summary>面板后面的毛玻璃有多模糊，0 是不模糊。</summary>
     [ObservableProperty]
     [Setting("面板", "模糊程度", Min = 0, Max = 40, Format = "0")]
-    public partial double GlassBlur { get; set; } = 22;
+    public partial double GlassBlur { get; set; } = 3;
 
     /// <summary>毛玻璃透过来的颜色加浓多少倍，1 是不变。</summary>
     [ObservableProperty]
-    [Setting("面板", "颜色浓度", Min = 0.5, Max = 2.5, Format = "0.0", Tip = "透过毛玻璃看到的颜色有多浓")]
-    public partial double GlassSaturation { get; set; } = 1.6;
+    [Setting("面板", "色彩保留", Min = 0.5, Max = 2.5, Format = "0.0", Tip = "1.0 保留原有颜色；低于 1 降低饱和度，高于 1 提高饱和度")]
+    public partial double GlassSaturation { get; set; } = 1.0;
 
     // ---------------- 性能
 

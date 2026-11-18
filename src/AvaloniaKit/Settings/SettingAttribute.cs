@@ -7,7 +7,7 @@ namespace AvaloniaKit.Settings;
 /// 例：<c>[Setting("步行", "每段不超过", Min = 0, Max = 1000, Step = 100, Unit = "米")]</c>
 /// </para>
 /// <para>
-/// 控件按属性的类型决定：bool 是开关，数字是滑块（右边显示当前值），枚举是下拉框。
+/// 控件按属性的类型决定：bool 是开关，数字是滑块（右边显示当前值），枚举是下拉框，字符串是输入框。
 /// </para>
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]

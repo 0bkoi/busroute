@@ -147,16 +147,6 @@
                 </LinearGradientBrush>
             </Setter>
         </Style>
-        <!-- 面板的底色：单独一层，它的不透明度由显示设置里的“面板不透明度”控制。 -->
-        <Style Selector="Border.tint">
-            <Setter Property="Background">
-                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-                    <GradientStop Offset="0" Color="#2B3A5C" />
-                    <GradientStop Offset="1" Color="#0E1526" />
-                </LinearGradientBrush>
-            </Setter>
-        </Style>
-
         <!-- 设置面板：每一组的小标题、每一项左边的名字、开关靠右并去掉“开 / 关”字样。 -->
         <Style Selector="TextBlock.group">
             <Setter Property="FontSize" Value="12" />
@@ -253,7 +243,7 @@
              管理员有用户管理、数据管理，普通用户只有退出登录。 -->
         <Border x:Name="Toolbar" Classes="glass" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16">
             <Panel>
-                <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
                 <StackPanel Orientation="Horizontal" Margin="12,8" Spacing="10">
                     <ToggleButton Classes="flat" IsVisible="{Binding Account.IsLoggedOut}"
                                   IsChecked="{Binding Account.IsLoginOpen}">
@@ -297,7 +287,7 @@
         <Border x:Name="SidePanel" Classes="glass" Width="340" Margin="16"
                 HorizontalAlignment="Left" VerticalAlignment="Top">
             <Panel>
-                <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
                 <DockPanel Margin="14">
 
                     <!-- 三页切换：路线 / 线路 / 站点 -->
@@ -413,6 +403,8 @@
                                                                FontSize="12" Margin="8,7,0,7" TextWrapping="Wrap" />
                                                 </Grid>
                                                 <Grid ColumnDefinitions="22,*">
+                                                    <Border Grid.ColumnSpan="2" Background="{Binding Brush}" Opacity="0.3"
+                                                            CornerRadius="8" IsVisible="{Binding IsBacktracking}" IsHitTestVisible="False" />
                                                     <!-- 竖线从圆点中心开始，往下多伸出一点，接到下一行的圆点上。 -->
                                                     <Border Grid.Column="0" Width="4" CornerRadius="2" Background="{Binding Brush}"
                                                             HorizontalAlignment="Center" Margin="0,9,0,-9" />
@@ -743,7 +735,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding IsQuerySettingsOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
                 </floating:FloatingWindow.Underlay>
                 <ScrollViewer Classes="page">
                     <kit:SettingsPanel Width="300" Margin="16,0,16,12" Source="{Binding Query}" />
@@ -755,7 +747,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding IsSettingsOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
                 </floating:FloatingWindow.Underlay>
                 <ScrollViewer Classes="page">
                     <kit:SettingsPanel Width="300" Margin="16,0,16,12" Source="{Binding Settings}" />
@@ -767,7 +759,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding Account.IsLoginOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
                 </floating:FloatingWindow.Underlay>
                 <StackPanel Width="280" Margin="16,2,16,16" Spacing="10">
                     <StackPanel.KeyBindings>
@@ -792,7 +784,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding Account.IsUsersOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
                 </floating:FloatingWindow.Underlay>
                 <DockPanel Width="340" Margin="16,2,16,16">
                     <StackPanel DockPanel.Dock="Bottom" Spacing="8">
@@ -833,7 +825,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding Account.IsDataOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Classes="tint" Opacity="{Binding Settings.PanelOpacity}" />
+                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
                 </floating:FloatingWindow.Underlay>
                 <StackPanel Width="300" Margin="16,2,16,16" Spacing="8">
                     <TextBlock Text="{Binding StatusText}" FontSize="13" Foreground="#C5CEE0" />

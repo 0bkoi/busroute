@@ -194,7 +194,7 @@ public class SettingsPanel : StackPanel
     }
 
     /// <summary>
-    /// 按属性的类型生成控件并绑定：bool 是开关，枚举是下拉框，数字是滑块。
+    /// 按属性的类型生成控件并绑定：bool 是开关，枚举是下拉框，字符串是输入框，数字是滑块。
     /// </summary>
     /// <param name="property">属性。</param>
     /// <param name="setting">标注。</param>
@@ -217,6 +217,15 @@ public class SettingsPanel : StackPanel
             ComboBox combo = new ComboBox { ItemsSource = Enum.GetValues(type), HorizontalAlignment = HorizontalAlignment.Stretch };
             combo.Bind(ComboBox.SelectedItemProperty, Bind(property.Name, BindingMode.TwoWay));
             return combo;
+        }
+
+        if (type == typeof(string))
+        {
+            TextBox text = new TextBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            Binding binding = Bind(property.Name, BindingMode.TwoWay);
+            binding.UpdateSourceTrigger = UpdateSourceTrigger.LostFocus;
+            text.Bind(TextBox.TextProperty, binding);
+            return text;
         }
 
         // 数字：滑块。整数属性不填格子大小时按 1，并且只能停在格子上。

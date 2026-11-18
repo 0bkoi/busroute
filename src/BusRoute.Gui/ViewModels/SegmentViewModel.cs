@@ -106,6 +106,10 @@ public partial class SegmentViewModel : ViewModelBase
         get { return MiddleStops.Count > 0; }
     }
 
+    /// <summary>地图正在回溯这一段乘车时，在时间轴上标亮它。</summary>
+    [ObservableProperty]
+    public partial bool IsBacktracking { get; set; }
+
     /// <summary>中间站是否展开显示。默认折叠，点一下“几站 · 几分钟”那一行展开。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(MiddleHeight))]

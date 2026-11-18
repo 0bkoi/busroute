@@ -108,6 +108,12 @@ public class MapView : Control
     /// <summary>路线从起点“画”到终点的动画时长，单位秒（一倍速时）。</summary>
     private const double RevealSeconds = 0.8;
 
+    /// <summary>回溯之前停多久（秒，一倍速时）：终点亮起，让人看清搜过的范围。</summary>
+    private const double BacktrackPauseSeconds = 0.6;
+
+    /// <summary>站点标记出现时那一圈光环放多久（秒）。</summary>
+    private const double PulseSeconds = 0.7;
+
     /// <summary>鼠标离站点圆点多少像素以内算点中了它。</summary>
     private const double HitRadius = 10;
 
@@ -193,7 +199,38 @@ public class MapView : Control
     private List<int> _boardIndexes = new List<int>();
 
     /// <summary>方案里要走路的几段：从哪走到哪（世界坐标）。地图上画成白色虚线。</summary>
-    private List<(Point From, Point To)> _walks = new List<(Point From, Point To)>();
+    private List<(Point From, Point To, int BeforeSegment)> _walks = new List<(Point From, Point To, int BeforeSegment)>();
+
+    /// <summary>方案按出行顺序排好的各段（步行和乘车都有），回溯和“标记随线出现”都按它算距离。</summary>
+    private readonly List<RoutePart> _routeParts = new List<RoutePart>();
+
+    /// <summary>方案沿出行顺序的全长（世界坐标，含步行）。</summary>
+    private double _routeLength;
+
+    /// <summary>
+    /// 每段乘车的上车站、下车站离起点多远：Ride 开头的只算乘车线（正着画线时用），Travel 开头的连步行也算（回溯时用）。
+    /// 和方案的各段一一对应。
+    /// </summary>
+    private readonly List<(double RideBoard, double RideAlight, double TravelBoard, double TravelAlight)> _segmentReach =
+        new List<(double RideBoard, double RideAlight, double TravelBoard, double TravelAlight)>();
+
+    /// <summary>这一次是否从终点往回画（开了“从终点回溯”，并且放了搜索过程）。</summary>
+    private bool _backtracking;
+
+    /// <summary>每个站点标记第一次被画到的时刻（秒），用来画那一下光环。键见 <see cref="MarkerKey"/>。</summary>
+    private readonly Dictionary<int, double> _markerShownAt = new Dictionary<int, double>();
+
+    /// <summary>在这个时刻（秒）之前还有光环在放，要接着刷新。</summary>
+    private double _pulseUntil;
+
+    /// <summary>左侧时间轴上正在标亮的乘车段。</summary>
+    private SegmentViewModel? _timelineSegment;
+
+    /// <summary>方案里的一段：步行或乘车。</summary>
+    /// <param name="Points">折线点（世界坐标，按出行方向）。</param>
+    /// <param name="Distance">整段长度（世界坐标）。</param>
+    /// <param name="RideIndex">第几段乘车；步行段是 -1。</param>
+    private sealed record RoutePart(IReadOnlyList<Point> Points, double Distance, int RideIndex);
 
     /// <summary>是否已经设置过初始视野。要等控件有了大小才能设置。</summary>
     private bool _viewReady;
@@ -499,6 +536,16 @@ public class MapView : Control
     /// <param name="e">哪个值变了。</param>
     private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (!Settings.ShowBacktrack || !Settings.ShowSearch || !Settings.Animate)
+        {
+            _backtracking = false;
+        }
+
+        if (!Settings.TimelineFollow)
+        {
+            SetTimelineSegment(null);
+        }
+
         ApplyDiagnostics();
         InvalidateVisual();
     }
@@ -787,7 +834,13 @@ public class MapView : Control
         _shapeLines = new List<Line?>();
         _clickPoints = new List<(int StopId, Point World)>();
         _boardIndexes = new List<int>();
-        _walks = new List<(Point From, Point To)>();
+        _walks = new List<(Point From, Point To, int BeforeSegment)>();
+        _routeParts.Clear();
+        _segmentReach.Clear();
+        _routeLength = 0;
+        _backtracking = false;
+        _markerShownAt.Clear();
+        SetTimelineSegment(null);
         _shapesLength = 0;
 
         if (Plan != null)
@@ -808,6 +861,7 @@ public class MapView : Control
             }
 
             FindWalks(Plan);
+            BuildRouteParts(segments.Count);
         }
         else if (FocusLine != null)
         {
@@ -873,7 +927,7 @@ public class MapView : Control
         {
             if (origin is Point from && destination is Point to)
             {
-                _walks.Add((from, to));
+                _walks.Add((from, to, 0));
             }
 
             return;
@@ -881,7 +935,7 @@ public class MapView : Control
 
         if (segments[0].WalkMetersBefore > 0 && origin is Point start && SegmentStop(0, 0, out Point firstBoard))
         {
-            _walks.Add((start, firstBoard));
+            _walks.Add((start, firstBoard, 0));
         }
 
         for (int i = 1; i < segments.Count; i++)
@@ -890,7 +944,7 @@ public class MapView : Control
                 && SegmentStop(i, 0, out Point board)
                 && (segments[i].WalkMetersBefore > 0 || ToMeters(Distance(alight, board)) > WalkDrawMeters))
             {
-                _walks.Add((alight, board));
+                _walks.Add((alight, board, i));
             }
         }
 
@@ -899,7 +953,7 @@ public class MapView : Control
             && destination is Point end
             && SegmentStop(lastIndex, segments[lastIndex].StopIds.Count - 1, out Point lastAlight))
         {
-            _walks.Add((lastAlight, end));
+            _walks.Add((lastAlight, end, segments.Count));
         }
     }
 
@@ -984,7 +1038,7 @@ public class MapView : Control
         }
 
         // 要走路的几段也要放进画面（起点终点是地图上的点时，它们不在任何线路上）。
-        foreach ((Point from, Point to) in _walks)
+        foreach ((Point from, Point to, _) in _walks)
         {
             points.Add(from);
             points.Add(to);
@@ -1071,8 +1125,16 @@ public class MapView : Control
             return 0;
         }
 
-        double seconds = RevealSeconds / Math.Max(Settings.AnimationSpeed, 0.1);
-        double t = Math.Clamp((_camera.Now - _revealStart) / seconds, 0, 1);
+        double elapsed = (_camera.Now - _revealStart) * Math.Max(Settings.AnimationSpeed, 0.1);
+        double seconds = RevealSeconds;
+        if (_backtracking)
+        {
+            // 回溯：先停一下，再按设置的时长描线（都是一倍速时的秒数）。
+            elapsed -= BacktrackPauseSeconds;
+            seconds = Settings.BacktrackSeconds;
+        }
+
+        double t = Math.Clamp(elapsed / seconds, 0, 1);
         return Easing.CubicInOut(t);
     }
 
@@ -1148,12 +1210,16 @@ public class MapView : Control
         {
             _revealPending = false;
             _searchStart = _camera.Now;
-            _revealStart = _camera.Now + SearchSeconds();
+            _revealStart = _searchStart + SearchSeconds();
+            _backtracking = Plan != null && Settings.ShowBacktrack && SearchSeconds() > 0;
+            _markerShownAt.Clear();
         }
 
+        double reveal = RevealProgress();
+        UpdateTimeline(reveal);
         InvalidateVisual();
 
-        if (flying || RevealProgress() < 1 || _camera.Now < _freshUntil)
+        if (flying || reveal < 1 || _camera.Now < _freshUntil || _camera.Now < _pulseUntil)
         {
             RequestFrame();
         }
@@ -1728,14 +1794,9 @@ public class MapView : Control
             double lineWidth = i == hovered ? width * 1.6 : width;
             double opacity = hovered >= 0 && i != hovered ? 0.25 : 1;
 
-            // 先画一条更粗的深色线垫底，彩色线和下面的线网就分得开。
             using (context.PushOpacity(opacity))
             {
-                Pen outline = new Pen(OutlineBrush, lineWidth + 3.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
-                Pen line = new Pen(
-                    new SolidColorBrush(_shapeColors[i]), lineWidth, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
-                context.DrawGeometry(null, outline, geometry);
-                context.DrawGeometry(null, line, geometry);
+                DrawRideShape(context, geometry, _shapeColors[i], lineWidth);
             }
 
             if (partial && budget <= 0)
@@ -1743,6 +1804,274 @@ public class MapView : Control
                 break;
             }
         }
+    }
+
+    /// <summary>画一段乘车线，先画宽一些的深色描边。</summary>
+    /// <param name="context">画图工具。</param>
+    /// <param name="geometry">屏幕坐标下的折线。</param>
+    /// <param name="color">线路颜色。</param>
+    /// <param name="width">线路宽度。</param>
+    private static void DrawRideShape(DrawingContext context, StreamGeometry geometry, Color color, double width)
+    {
+        Pen outline = new Pen(OutlineBrush, width + 3.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        Pen line = new Pen(new SolidColorBrush(color), width, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        context.DrawGeometry(null, outline, geometry);
+        context.DrawGeometry(null, line, geometry);
+    }
+
+    /// <summary>
+    /// 把方案按出行顺序排成一段一段（步行、乘车交替），记进 <see cref="_routeParts"/>，
+    /// 同时算出每段乘车的上车站、下车站离起点多远，记进 <see cref="_segmentReach"/>。
+    /// </summary>
+    /// <param name="count">方案有几段乘车。</param>
+    private void BuildRouteParts(int count)
+    {
+        int walk = 0;
+        double travel = 0;
+        double ride = 0;
+        for (int i = 0; i <= count; i++)
+        {
+            // 第 i 段乘车之前要走的路（i 等于段数时是最后走到终点的那段）。
+            while (walk < _walks.Count && _walks[walk].BeforeSegment == i)
+            {
+                (Point from, Point to, _) = _walks[walk];
+                walk++;
+                double meters = Distance(from, to);
+                _routeParts.Add(new RoutePart(new[] { from, to }, meters, -1));
+                travel += meters;
+            }
+
+            if (i == count)
+            {
+                break;
+            }
+
+            List<Point> shape = _shapes[i];
+            double length = 0;
+            for (int k = 1; k < shape.Count; k++)
+            {
+                length += Distance(shape[k - 1], shape[k]);
+            }
+
+            if (length > 0)
+            {
+                _routeParts.Add(new RoutePart(shape, length, i));
+            }
+
+            _segmentReach.Add((ride, ride + length, travel, travel + length));
+            ride += length;
+            travel += length;
+        }
+
+        _routeLength = travel;
+    }
+
+    /// <summary>
+    /// 路线上的一个位置在画线动画进行到多少时被画到，0 到 1。
+    /// 正着画时只算乘车线（和 <see cref="DrawShapes"/> 一致）；从终点回溯时连步行一起算，并且倒过来。
+    /// </summary>
+    /// <param name="ride">离起点多远，只算乘车线。</param>
+    /// <param name="travel">离起点多远，步行也算。</param>
+    /// <returns>被画到时的进度。</returns>
+    private double Reach(double ride, double travel)
+    {
+        if (_backtracking)
+        {
+            return _routeLength <= 0 ? 0 : (_routeLength - travel) / _routeLength;
+        }
+
+        return _shapesLength <= 0 ? 0 : ride / _shapesLength;
+    }
+
+    /// <summary>
+    /// 站点标记在 <see cref="_markerShownAt"/> 里用的键：起点 -1，终点 -2，第 i 段的上车站 2i，下车站 2i+1。
+    /// </summary>
+    /// <param name="segment">第几段乘车；起点、终点不用。</param>
+    /// <param name="alight">是不是下车站。</param>
+    /// <returns>键。</returns>
+    private static int MarkerKey(int segment, bool alight)
+    {
+        return (2 * segment) + (alight ? 1 : 0);
+    }
+
+    /// <summary>
+    /// 左侧时间轴跟着画线走：画到哪一段乘车，就标亮哪一段。没开这个选项、没在画线时不标。
+    /// </summary>
+    /// <param name="reveal">画线动画的进度。</param>
+    private void UpdateTimeline(double reveal)
+    {
+        SegmentViewModel? segment = null;
+        if (Settings.TimelineFollow && Settings.Animate && Plan is PlanViewModel plan
+            && reveal > 0 && reveal < 1 && SearchProgress() >= 1)
+        {
+            // 线头现在离起点多远：正着画是乘车线的长度，回溯是从全长往回减。
+            double front = _backtracking ? _routeLength * (1 - reveal) : _shapesLength * reveal;
+            for (int i = 0; i < _segmentReach.Count && i < plan.Segments.Count; i++)
+            {
+                (double rideBoard, double rideAlight, double travelBoard, double travelAlight) = _segmentReach[i];
+                double from = _backtracking ? travelBoard : rideBoard;
+                double to = _backtracking ? travelAlight : rideAlight;
+                if (front >= from && front <= to)
+                {
+                    segment = plan.Segments[i];
+                    break;
+                }
+            }
+        }
+
+        SetTimelineSegment(segment);
+    }
+
+    /// <summary>
+    /// 换一个标亮的时间轴段。
+    /// </summary>
+    /// <param name="segment">要标亮的乘车段；null 表示都不标。</param>
+    private void SetTimelineSegment(SegmentViewModel? segment)
+    {
+        if (_timelineSegment == segment)
+        {
+            return;
+        }
+
+        if (_timelineSegment != null)
+        {
+            _timelineSegment.IsBacktracking = false;
+        }
+
+        _timelineSegment = segment;
+        if (segment != null)
+        {
+            segment.IsBacktracking = true;
+        }
+    }
+
+    /// <summary>
+    /// 从终点往回画路线：画出离终点 reveal 比例以内的部分（乘车线和步行虚线都有），线头上画一个发光的点。
+    /// 这就是算法找到终点后，沿着“前一个节点”一路倒推回起点的过程。
+    /// </summary>
+    /// <param name="context">画图工具。</param>
+    /// <param name="reveal">回溯的进度，0 到 1。</param>
+    private void DrawBacktrack(DrawingContext context, double reveal)
+    {
+        double remaining = _routeLength * reveal;
+        Point? head = null;
+        Color headColor = DestinationColor;
+        for (int p = _routeParts.Count - 1; p >= 0 && remaining > 0; p--)
+        {
+            RoutePart part = _routeParts[p];
+            double take = Math.Min(remaining, part.Distance);
+            IReadOnlyList<Point> points = part.Points;
+            if (part.RideIndex < 0)
+            {
+                // 步行：从这段的终点往回画一截虚线。
+                Point end = points[1];
+                Point tip = end + ((points[0] - end) * (part.Distance > 0 ? take / part.Distance : 0));
+                DrawWalk(context, tip, end);
+                head = tip;
+                headColor = Colors.White;
+            }
+            else
+            {
+                Color color = _shapeColors[part.RideIndex];
+                DrawRideShape(context, PartFromEnd(points, take, out Point tip), color, Settings.RouteWidth);
+                head = tip;
+                headColor = color;
+            }
+
+            remaining -= part.Distance;
+        }
+
+        if (head is Point world && reveal < 1)
+        {
+            Point center = ToScreen(world);
+            context.DrawEllipse(new SolidColorBrush(headColor, 0.35), null, center, 13, 13);
+            context.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(headColor), 2), center, 5, 5);
+        }
+    }
+
+    /// <summary>
+    /// 从折线的终点往回取一截，换成屏幕坐标。
+    /// </summary>
+    /// <param name="points">折线（世界坐标，按出行方向）。</param>
+    /// <param name="length">取多长（世界坐标）。</param>
+    /// <param name="tip">取到的那一头（世界坐标），也就是线头的位置。</param>
+    /// <returns>屏幕坐标的折线。</returns>
+    private StreamGeometry PartFromEnd(IReadOnlyList<Point> points, double length, out Point tip)
+    {
+        StreamGeometry geometry = new StreamGeometry();
+        tip = points[^1];
+        using StreamGeometryContext pen = geometry.Open();
+        pen.BeginFigure(ToScreen(tip), false);
+        for (int i = points.Count - 1; i > 0; i--)
+        {
+            double piece = Distance(points[i], points[i - 1]);
+            if (piece >= length)
+            {
+                tip = points[i] + ((points[i - 1] - points[i]) * (piece > 0 ? length / piece : 0));
+                pen.LineTo(ToScreen(tip));
+                break;
+            }
+
+            tip = points[i - 1];
+            pen.LineTo(ToScreen(tip));
+            length -= piece;
+        }
+
+        pen.EndFigure(false);
+        return geometry;
+    }
+
+    /// <summary>
+    /// 画方案上的一个关键站点（起点、上车、换乘、下车、终点），按设置决定什么时候出现、要不要闪一下：
+    /// <list type="bullet">
+    /// <item>“站点标记随线出现”关着：一直显示（原来的样子）。</item>
+    /// <item>开着：线画到这一站时才出现。</item>
+    /// <item>线画到这一站时（开着上一项，或者在从终点回溯），圆点放大一下再缩回，外面一圈光环扩散开。</item>
+    /// </list>
+    /// </summary>
+    /// <param name="context">画图工具。</param>
+    /// <param name="key">这个标记的键，见 <see cref="MarkerKey"/>。</param>
+    /// <param name="world">位置（世界坐标）。</param>
+    /// <param name="color">圆点边框的颜色。</param>
+    /// <param name="text">旁边写的字。</param>
+    /// <param name="reach">画线进度到多少时画到这一站，见 <see cref="Reach"/>。</param>
+    /// <param name="reached">画线现在画到了多少；还在放搜索过程时是 -1。</param>
+    /// <param name="usedAreas">已经写了字的位置。</param>
+    private void DrawRouteMarker(
+        DrawingContext context, int key, Point world, Color color, string text, double reach, double reached, List<Rect> usedAreas)
+    {
+        bool follow = Settings.MarkersFollowLine && Settings.Animate;
+        bool hit = reached >= reach - 1e-9;
+        if (follow && !hit)
+        {
+            return;
+        }
+
+        double grow = 1;
+        if (hit && (follow || _backtracking) && Settings.Animate)
+        {
+            if (!_markerShownAt.TryGetValue(key, out double shownAt))
+            {
+                // 第一次画到：动画还在放才闪，动画早放完（比如只是挪了地图）就不闪。
+                double speed = Math.Max(Settings.AnimationSpeed, 0.1);
+                double length = (_backtracking ? BacktrackPauseSeconds + Settings.BacktrackSeconds : RevealSeconds) / speed;
+                shownAt = _camera.Now <= _revealStart + length + 0.1 ? _camera.Now : -1000;
+                _markerShownAt[key] = shownAt;
+                _pulseUntil = Math.Max(_pulseUntil, shownAt + PulseSeconds);
+                RequestFrame();
+            }
+
+            double pulse = (_camera.Now - shownAt) / PulseSeconds;
+            if (pulse >= 0 && pulse < 1)
+            {
+                double fade = 1 - pulse;
+                double radius = Settings.KeyStopSize + 4 + (30 * pulse);
+                context.DrawEllipse(null, new Pen(new SolidColorBrush(color, fade), 1 + (3 * fade)), ToScreen(world), radius, radius);
+                grow = 1 + (0.6 * fade * fade);
+            }
+        }
+
+        DrawMarker(context, world, color, text, usedAreas, grow);
     }
 
     /// <summary>
@@ -1753,6 +2082,31 @@ public class MapView : Control
     /// <param name="plan">方案。</param>
     /// <param name="reveal">“画线”动画的进度。</param>
     private void DrawPlan(DrawingContext context, Itinerary plan, double reveal)
+    {
+        bool searching = SearchProgress() < 1;
+        if (_backtracking && reveal < 1)
+        {
+            // 从终点回溯：搜索过程放完以后，线从终点往回长；途经站等全部画完再画。
+            if (!searching)
+            {
+                DrawBacktrack(context, reveal);
+            }
+        }
+        else
+        {
+            DrawPlanLines(context, plan, reveal);
+        }
+
+        DrawPlanMarkers(context, plan, searching ? -1 : reveal);
+    }
+
+    /// <summary>
+    /// 画方案的线：乘车线（按进度画出一部分）、途经站的小圆点、步行虚线。
+    /// </summary>
+    /// <param name="context">画图工具。</param>
+    /// <param name="plan">方案。</param>
+    /// <param name="reveal">“画线”动画的进度。</param>
+    private void DrawPlanLines(DrawingContext context, Itinerary plan, double reveal)
     {
         // 第一遍：线。
         DrawShapes(context, reveal, Settings.RouteWidth);
@@ -1771,11 +2125,20 @@ public class MapView : Control
         }
 
         // 第三遍：要走路的几段，画成虚线。
-        foreach ((Point from, Point to) in _walks)
+        foreach ((Point from, Point to, _) in _walks)
         {
             DrawWalk(context, from, to);
         }
+    }
 
+    /// <summary>
+    /// 画方案的关键站点：起点、上车、换乘、下车、终点，大圆点加文字。什么时候出现见 <see cref="DrawRouteMarker"/>。
+    /// </summary>
+    /// <param name="context">画图工具。</param>
+    /// <param name="plan">方案。</param>
+    /// <param name="reached">画线画到了多少；还在放搜索过程时是 -1。</param>
+    private void DrawPlanMarkers(DrawingContext context, Itinerary plan, double reached)
+    {
         // 第四遍：起点、上车、换乘、下车、终点，大圆点加文字。
         // 开头要先走一段时，起点和上车站分开标；结尾要走一段时，下车站和终点分开标。
         // usedAreas 记下已经写了字的位置，后面的文字和它们重叠时往下挪。
@@ -1787,29 +2150,33 @@ public class MapView : Control
 
         if (walkAtStart && PlaceWorld(view.From) is Point origin)
         {
-            DrawMarker(context, origin, OriginColor, "起 " + view.From.Name, usedAreas);
+            DrawRouteMarker(context, -1, origin, OriginColor, "起 " + view.From.Name, Reach(0, 0), reached, usedAreas);
         }
 
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < count && i < _segmentReach.Count && Service != null; i++)
         {
             RideSegment segment = plan.Segments[i];
             Color color = Plan!.Colors[i];
+            (double rideBoard, double rideAlight, double travelBoard, double travelAlight) = _segmentReach[i];
             string boardWord = i > 0 ? "换乘 " : walkAtStart ? "上车 " : "起 ";
             if (SegmentStop(i, 0, out Point board))
             {
-                DrawKeyStop(context, board, segment.StopIds[0], color, boardWord, usedAreas);
+                string text = boardWord + Service.GetStopName(segment.StopIds[0]);
+                DrawRouteMarker(context, MarkerKey(i, false), board, color, text, Reach(rideBoard, travelBoard), reached, usedAreas);
             }
 
             int last = segment.StopIds.Count - 1;
             if (i == count - 1 && SegmentStop(i, last, out Point alight))
             {
-                DrawKeyStop(context, alight, segment.StopIds[last], color, walkAtEnd ? "下车 " : "终 ", usedAreas);
+                string text = (walkAtEnd ? "下车 " : "终 ") + Service.GetStopName(segment.StopIds[last]);
+                DrawRouteMarker(context, MarkerKey(i, true), alight, color, text, Reach(rideAlight, travelAlight), reached, usedAreas);
             }
         }
 
         if (walkAtEnd && PlaceWorld(view.To) is Point destination)
         {
-            DrawMarker(context, destination, DestinationColor, "终 " + view.To.Name, usedAreas);
+            string text = "终 " + view.To.Name;
+            DrawRouteMarker(context, -2, destination, DestinationColor, text, Reach(_shapesLength, _routeLength), reached, usedAreas);
         }
     }
 
@@ -1958,10 +2325,11 @@ public class MapView : Control
     /// <param name="color">圆点边框的颜色。</param>
     /// <param name="text">文字。</param>
     /// <param name="usedAreas">已经写了字的位置，用来避开重叠。</param>
-    private void DrawMarker(DrawingContext context, Point world, Color color, string text, List<Rect> usedAreas)
+    /// <param name="grow">圆点放大的倍数，1 是正常大小；刚出现时会大一下再缩回。</param>
+    private void DrawMarker(DrawingContext context, Point world, Color color, string text, List<Rect> usedAreas, double grow = 1)
     {
         Point center = ToScreen(world);
-        double radius = Settings.KeyStopSize;
+        double radius = Settings.KeyStopSize * grow;
         context.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(color), 3), center, radius, radius);
         DrawLabel(context, text, center, Brushes.White, Settings.KeyLabelSize, usedAreas);
     }
