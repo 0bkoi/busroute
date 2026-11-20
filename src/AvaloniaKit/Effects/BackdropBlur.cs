@@ -10,8 +10,7 @@ namespace AvaloniaKit.Effects;
 
 /// <summary>
 /// 毛玻璃效果：把已经画好的画面里一块圆角矩形区域模糊掉，并把颜色加浓一些。
-/// 用法：在控件的 Render 里最后调用 <c>context.Custom(new BackdropBlur(...))</c>，
-/// 它会处理这个控件之前画好的内容；浮在上面的面板再用半透明的底色，就是毛玻璃的样子。
+/// 把绘制操作放在面板的底色和内容之前。它采样同一个 Skia 绘制表面上已合成的内容。
 /// Avalonia 自带的画图工具做不了“模糊已经画好的内容”，所以这里直接用它底层的 Skia 画图库。
 /// </summary>
 public sealed class BackdropBlur : ICustomDrawOperation

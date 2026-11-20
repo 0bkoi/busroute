@@ -10,7 +10,7 @@ namespace AvaloniaKit.Floating;
 /// 它负责把每个小窗口摆在该在的位置，并保证小窗口不会被拖出去、大窗口缩小时自动推回来。
 /// <para>
 /// 每次摆完，如果打开着的小窗口占的地方变了，就发出 <see cref="AreasChanged"/>：
-/// 下面的内容可以据此在小窗口后面画毛玻璃、对准内容时避开它们（见 <see cref="LargestFreeArea"/>）。
+/// 下面的内容可以据此在对准目标时避开小窗口（见 <see cref="LargestFreeArea"/>）。
 /// </para>
 /// </summary>
 public class FloatingHost : Panel

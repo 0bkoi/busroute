@@ -30,8 +30,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        // 面板的位置或大小一变（比如查出结果后变高了），就告诉地图：
-        // 地图要在这块区域后面画毛玻璃，对准路线时也要避开左边的查询面板。
+        // 面板的位置或大小一变（比如查出结果后变高了），就告诉地图，让路线避开查询面板。
         SidePanel.PropertyChanged += (sender, change) =>
         {
             if (change.Property == BoundsProperty)

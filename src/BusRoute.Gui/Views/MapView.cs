@@ -13,7 +13,6 @@ using Avalonia.Media;
 using Avalonia.Rendering;
 
 using AvaloniaKit.Diagnostics;
-using AvaloniaKit.Effects;
 using AvaloniaKit.Floating;
 using AvaloniaKit.Map;
 
@@ -25,12 +24,12 @@ using BusRoute.Gui.ViewModels;
 namespace BusRoute.Gui.Views;
 
 /// <summary>
-/// 线网地图：自己画的控件。从下往上依次是底图、全部线路、站点、突出显示的内容（一个乘车方案、一条线路或一个站点）、面板后面的毛玻璃。
+/// 线网地图：自己画的控件。从下往上依次是底图、全部线路、站点、突出显示的内容（一个乘车方案、一条线路或一个站点）。
 /// 支持滚轮缩放、按住拖动、左键点站点、右键菜单；视野自动移动时有一段“飞过去”的动画。
 /// <para>
 /// 和公交无关的通用部分都在 AvaloniaKit 项目里：
 /// 视野的换算和飞行动画（<see cref="MapCamera"/>）、底图（<see cref="TileLayer"/>）、
-/// 大量折线的缓存绘制（<see cref="PolylineLayer"/>）、毛玻璃（<see cref="BackdropBlur"/>）。
+/// 大量折线的缓存绘制（<see cref="PolylineLayer"/>）。
 /// 这个类只负责把公交数据交给它们，以及画突出显示的内容。
 /// </para>
 /// <para>
@@ -60,7 +59,7 @@ public class MapView : Control
     public static readonly StyledProperty<Line?> HoveredLineProperty =
         AvaloniaProperty.Register<MapView, Line?>(nameof(HoveredLine));
 
-    /// <summary>左边查询面板占的区域。地图在它后面画毛玻璃，对准路线时避开它。</summary>
+    /// <summary>左边查询面板占的区域，用于对准路线时避开面板。</summary>
     public static readonly StyledProperty<Rect> PanelAreaProperty =
         AvaloniaProperty.Register<MapView, Rect>(nameof(PanelArea));
 
@@ -86,9 +85,6 @@ public class MapView : Control
     /// <summary>显示设置。由界面绑定传进来，里面的值一变地图就重画。</summary>
     public static readonly StyledProperty<DisplaySettings> SettingsProperty =
         AvaloniaProperty.Register<MapView, DisplaySettings>(nameof(Settings), new DisplaySettings());
-
-    /// <summary>面板的圆角半径，毛玻璃的形状要和它一致。</summary>
-    private const float PanelCornerRadius = 16;
 
     /// <summary>刚打开时的缩放级别，11.5 级正好看到南京主城。</summary>
     private const double InitialZoom = 11.5;
@@ -1358,7 +1354,7 @@ public class MapView : Control
 
     /// <summary>
     /// 画出整个地图。每次需要刷新时框架都会调用它，从头画一遍。
-    /// 后画的盖在先画的上面，所以顺序是：背景 → 底图 → 全部线路 → 站点 → 突出显示的内容 → 面板后面的毛玻璃。
+    /// 后画的盖在先画的上面，所以顺序是：背景 → 底图 → 全部线路 → 站点 → 突出显示的内容。
     /// </summary>
     /// <param name="context">画图工具。</param>
     public override void Render(DrawingContext context)
@@ -1451,15 +1447,6 @@ public class MapView : Control
         {
             context.Custom(new RenderBackendProbe());
             DrawTimings(context);
-        }
-
-        // 最后把两块面板后面的画面模糊掉，做出毛玻璃的效果。
-        float blur = (float)Settings.GlassBlur;
-        float saturation = (float)Settings.GlassSaturation;
-        context.Custom(new BackdropBlur(all, PanelArea, PanelCornerRadius, blur, saturation));
-        foreach (Rect area in GlassAreas)
-        {
-            context.Custom(new BackdropBlur(all, area, PanelCornerRadius, blur, saturation));
         }
     }
 

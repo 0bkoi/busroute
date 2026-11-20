@@ -3,6 +3,7 @@
         xmlns:vm="using:BusRoute.Gui.ViewModels"
         xmlns:views="using:BusRoute.Gui.Views"
         xmlns:kit="using:AvaloniaKit.Settings"
+        xmlns:effects="using:AvaloniaKit.Effects"
         xmlns:floating="using:AvaloniaKit.Floating"
         x:Class="BusRoute.Gui.Views.MainWindow"
         x:DataType="vm:MainViewModel"
@@ -133,6 +134,14 @@
             <Setter Property="Background" Value="#18FFFFFF" />
         </Style>
 
+        <!-- 面板共用的毛玻璃参数。 -->
+        <Style Selector="effects|GlassBackground">
+            <Setter Property="CornerRadius" Value="16" />
+            <Setter Property="Background" Value="{Binding Settings.PanelTintBrush}" />
+            <Setter Property="TintOpacity" Value="{Binding Settings.PanelOpacity}" />
+            <Setter Property="Blur" Value="{Binding Settings.GlassBlur}" />
+            <Setter Property="Saturation" Value="{Binding Settings.GlassSaturation}" />
+        </Style>
         <!-- 面板共用的外观：圆角、细亮边（上亮下暗，像玻璃的边缘反光）、阴影。 -->
         <Style Selector="Border.glass">
             <Setter Property="CornerRadius" Value="16" />
@@ -243,7 +252,7 @@
              管理员有用户管理、数据管理，普通用户只有退出登录。 -->
         <Border x:Name="Toolbar" Classes="glass" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16">
             <Panel>
-                <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
+                <effects:GlassBackground />
                 <StackPanel Orientation="Horizontal" Margin="12,8" Spacing="10">
                     <ToggleButton Classes="flat" IsVisible="{Binding Account.IsLoggedOut}"
                                   IsChecked="{Binding Account.IsLoginOpen}">
@@ -282,12 +291,11 @@
         </Border>
 
         <!-- ============ 左边：悬浮的查询面板 ============ -->
-        <!-- 面板自己只有一层半透明的底色；后面那层模糊（毛玻璃）是地图控件画的，
-             面板的位置和大小由 MainWindow.axaml.cs 告诉地图。高度随内容变化，最高到窗口底部。 -->
+        <!-- 先画毛玻璃底层，再画查询内容。高度随内容变化，最高到窗口底部。 -->
         <Border x:Name="SidePanel" Classes="glass" Width="340" Margin="16"
                 HorizontalAlignment="Left" VerticalAlignment="Top">
             <Panel>
-                <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
+                <effects:GlassBackground />
                 <DockPanel Margin="14">
 
                     <!-- 三页切换：路线 / 线路 / 站点 -->
@@ -727,7 +735,7 @@
 
         <!-- ============ 浮在最上面、可以拖动的小窗口 ============ -->
         <!-- 按住标题栏拖动，✕ 关闭；拖不出窗口。空白的地方不挡鼠标，地图照样能拖。
-             小窗口的位置和大小由 MainWindow.axaml.cs 告诉地图：地图在它们后面画毛玻璃，对准路线时避开它们。
+             毛玻璃随小窗口的层次一起绘制；地图对准路线时会避开小窗口。
              设置项不是在这里一个个写的：SettingsPanel（AvaloniaKit）按设置类属性上的 [Setting] 标注自动生成。 -->
         <floating:FloatingHost x:Name="Floating">
             <!-- 规划设置会改变查询结果。 -->
@@ -735,7 +743,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding IsQuerySettingsOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
+                    <effects:GlassBackground />
                 </floating:FloatingWindow.Underlay>
                 <ScrollViewer Classes="page">
                     <kit:SettingsPanel Width="300" Margin="16,0,16,12" Source="{Binding Query}" />
@@ -747,7 +755,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding IsSettingsOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
+                    <effects:GlassBackground />
                 </floating:FloatingWindow.Underlay>
                 <ScrollViewer Classes="page">
                     <kit:SettingsPanel Width="300" Margin="16,0,16,12" Source="{Binding Settings}" />
@@ -759,7 +767,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding Account.IsLoginOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
+                    <effects:GlassBackground />
                 </floating:FloatingWindow.Underlay>
                 <StackPanel Width="280" Margin="16,2,16,16" Spacing="10">
                     <StackPanel.KeyBindings>
@@ -784,7 +792,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding Account.IsUsersOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
+                    <effects:GlassBackground />
                 </floating:FloatingWindow.Underlay>
                 <DockPanel Width="340" Margin="16,2,16,16">
                     <StackPanel DockPanel.Dock="Bottom" Spacing="8">
@@ -825,7 +833,7 @@
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,72,16,0"
                                      IsVisible="{Binding Account.IsDataOpen, Mode=TwoWay}">
                 <floating:FloatingWindow.Underlay>
-                    <Border Background="{Binding Settings.PanelTintBrush}" Opacity="{Binding Settings.PanelOpacity}" />
+                    <effects:GlassBackground />
                 </floating:FloatingWindow.Underlay>
                 <StackPanel Width="300" Margin="16,2,16,16" Spacing="8">
                     <TextBlock Text="{Binding StatusText}" FontSize="13" Foreground="#C5CEE0" />
