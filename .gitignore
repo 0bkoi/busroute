@@ -492,3 +492,5 @@ tiles/
 
 # 本地开发小工具，不进仓库
 local/
+# 高德数据不能公开分发，只留在本地（下载方法见 README）
+data/nanjing-amap.json

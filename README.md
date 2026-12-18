@@ -3,6 +3,8 @@
 南京邮电大学程序设计实训课题。输入起点和终点，给出公交乘车方案（最短时间 / 最少换乘 / 最少站数），
 没有直达线路时给出换乘方案，并显示预估总耗时和首末班时间。
 
+![图形界面：南京邮电大学到禄口机场的乘车方案](docs/screenshot.png)
+
 ## 目录结构
 
 | 路径 | 内容 |
@@ -43,13 +45,27 @@ dotnet run --project src/BusRoute.Cli -- import data/nanjing-amap.json --clear
 
 | 文件 | 来源 | 说明 |
 | --- | --- | --- |
-| `data/nanjing-amap.json` | 高德开放平台公交线路查询 | 由 `tools/fetch_amap.py` 下载并整理成本系统的线路文件格式；含真实的首末班时间和站间路程 |
+| `data/nanjing-amap.json` | 高德开放平台公交线路查询 | **不在仓库里**，需要自己下载，见下文；南京约 1800 条公交和地铁线路，含真实的首末班时间和站间路程 |
 | `data/nanjing-bus.json` | OpenStreetMap | 由 `data/nanjing-bus.overpassql` 从 Overpass API 导出；只覆盖部分线路 |
 
 两份数据都没有站间乘车时间，导入时按站间路程除以平均车速（18 公里/小时）估算。
-高德的数据仅用于本课程作业，不对外发布。
+
+### 自己下载高德数据
+
+高德开放平台的条款不允许转存和分发接口返回的数据，所以仓库里没有这份文件。下载步骤：
+
+1. 在[高德开放平台](https://console.amap.com/)申请一个“Web服务”类型的 key（个人开发者免费）。
+2. 把 key 存到 `.secret/amap.web.key`（这个目录已在 `.gitignore` 里）。
+3. 在仓库根目录运行 `python3 tools/fetch_amap.py`，生成 `data/nanjing-amap.json`。
+
+文件放在 `data/` 下时，编译会把它复制到程序旁边，第一次运行时自动导入。
+
+图形界面按高德的 GCJ-02 坐标画图；只导入 OpenStreetMap 数据时，线路在地图上会整体偏开几百米。
 
 ## 数据来源
 
-公交线路和站点数据来自 OpenStreetMap，© OpenStreetMap contributors，
-以 [ODbL](https://opendatacommons.org/licenses/odbl/) 许可发布。
+OpenStreetMap 数据 © OpenStreetMap contributors，以 [ODbL](https://opendatacommons.org/licenses/odbl/) 许可发布。
+
+## 许可证
+
+代码以 MIT 许可证发布，见 [LICENSE](LICENSE)。
